@@ -2186,8 +2186,23 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // ids for the left pane, and roles. (The region's aria-label, "date selection", is translated.)
   const CALPANE = '[data-app-section="CalendarModule"] #leftPaneScrollContainer';
   const CALNAV = `${CALPANE} > [role="navigation"]`;
-  const CAL_ENGLISH = '[aria-label^="date selection"]';
   const CALTILE = '[data-calitemid] [role="button"]';
+  // Each calendar pass reads Outlook's English labels first (what it was built on) and, where
+  // they are missing or in another language, the data Outlook draws from: the event behind a
+  // tile, the calendar behind a row, the Date behind a gutter label.
+  const fiberOf = el => { const k = el && Object.keys(el).find(n => n.startsWith('__reactFiber$')); return k ? el[k] : null; };
+  const upProp = (el, prop, depth, ok) => {
+    try { for (let f = fiberOf(el), i = 0; f && i < depth; f = f.return, i++) { const v = f.memoizedProps && f.memoizedProps[prop]; if (v && ok(v)) return v; } } catch {}
+    return null;
+  };
+  const calItem = el => upProp(el && el.closest('[data-calitemid]'), 'item', 3, v => v.Start instanceof Date && v.End instanceof Date);
+  const calEntry = opt => upProp(opt, 'calendarEntry', 10, v => typeof v === 'object');
+  const gutterHour = t => { const d = upProp(t, 'time', 2, v => v instanceof Date); return d ? d.getHours() : null; };
+  let hhmm = null;
+  const timeRange = (a, b) => (hhmm || (hhmm = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' }))).formatRange(a, b);
+  const timeOf = d => (hhmm || (hhmm = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' }))).format(d);
+  // A timed event within one day: the only kind whose time fits a tile line.
+  const sameDay = it => !it.IsAllDayEvent && it.Start.toDateString() === it.End.toDateString();
   function calendarCss(out) {
     const w = CAL.paneWidth;
     if (w) {
@@ -2215,7 +2230,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     }
     if (S.calendarRowPerAccount) {
       out.push(`${CALNAV} div:has(> [id^="calendarAccountGroupHeader"][aria-expanded="true"]):has(~ div [data-olkt-label]){display:none}`);
-      out.push(`${CALNAV} button[title="Show all calendars"]{display:none}`);
+      out.push(`${CALNAV} :is(button[title="Show all calendars"], div:has(> [id^="calendarAccountGroupHeader"]) + div > button){display:none}`);
       out.push(`[data-olkt-label]{visibility:hidden;position:relative}`);
       out.push(`[data-olkt-label]::after{content:attr(data-olkt-label);visibility:visible;position:absolute;left:0;top:0;white-space:nowrap}`);
     }
@@ -3070,19 +3085,19 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   function ensureCalendar() {
     const nav = document.querySelector(CALNAV);
     if (!nav) return;
-    // The passes below read English labels (12-hour times, the "Calendar" row), and in another
-    // display language they would misread them (an overlap merge would drop every time), so
-    // they run only where the date region carries its English label.
-    if (!nav.matches(CAL_ENGLISH)) return;
-    // Account rows: label the primary "Calendar" row of each account with its short name.
+    // Account rows: label each account's default calendar row with the account's short name.
+    // The heading's title holds the address, in whatever words the display language puts around it.
     for (const head of S.calendarRowPerAccount ? nav.querySelectorAll('[id^="calendarAccountGroupHeader"]') : []) {
-      const email = (/'([^']+)'/.exec(head.title) || [])[1];
+      const email = (/[^\s'"\u2018\u2019\u201c\u201d\u00ab\u00bb\u201e()<>]+@[^\s'"\u2018\u2019\u201c\u201d\u00ab\u00bb\u201e()<>]+/.exec(head.title) || [])[0];
       if (!email) continue;
       const key = email.toLowerCase();
       const label = (CAL.labels && CAL.labels[key]) || (cfg.accounts || {})[key] || key.split('@')[0];
       const group = head.parentElement.parentElement;
-      for (const opt of group.querySelectorAll(`[role="option"][title$=" calendar 'Calendar'"]`)) {
-        const lbl = [...opt.querySelectorAll('div')].find(d => d.textContent.trim() === 'Calendar');
+      for (const opt of group.querySelectorAll('[role="option"]')) {
+        const entry = calEntry(opt);
+        const name = entry ? (entry.IsDefaultCalendar ? entry.CalendarName : '') : (opt.title || '').endsWith(" calendar 'Calendar'") ? 'Calendar' : '';
+        if (!name) continue;
+        const lbl = [...opt.querySelectorAll('div')].find(d => d.textContent.trim() === name);
         if (lbl && lbl.getAttribute('data-olkt-label') !== label) lbl.setAttribute('data-olkt-label', label);
       }
     }
@@ -3096,10 +3111,12 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
         g.forEach((c, i) => { const v = i === g.length - 1 ? 'pri' : 'sec'; if (c.getAttribute('data-olkt-tz') !== v) c.setAttribute('data-olkt-tz', v); });
       }
     };
-    // Gutter labels are whole hours stacked in one column; event tiles use <time> too.
+    // Gutter labels are whole hours stacked in one column; event tiles use <time> too. In
+    // another language (or 24-hour time) the hour comes from the label's Date, shown as is.
+    const hourOf = t => { const s = shortHour(t.textContent); if (s) return s; const h = gutterHour(t); return h === null ? null : { label: String(h), h24: h }; };
     const cols = !S.compactTimeZones ? [] : [...new Set([...document.querySelectorAll('time')].map(t => t.parentElement))]
-      .filter(c => [...c.children].filter(t => t.tagName === 'TIME' && /^\d{1,2} [AP]M$/i.test(t.textContent.trim())).length >= 12);
-    const times = cols.flatMap(c => [...c.children].filter(t => t.tagName === 'TIME' && shortHour(t.textContent)));
+      .filter(c => [...c.children].filter(t => t.tagName === 'TIME' && (/^\d{1,2} [AP]M$/i.test(t.textContent.trim()) || gutterHour(t) !== null)).length >= 12);
+    const times = cols.flatMap(c => [...c.children].filter(t => t.tagName === 'TIME' && hourOf(t)));
     // Ordering reads layout, so it runs only when a column is new or no column is primary
     // (zones removed or swapped); this loop runs every frame.
     const stale = list => list.length && (list.some(c => !c.hasAttribute('data-olkt-tz')) || !list.some(c => c.getAttribute('data-olkt-tz') === 'pri'));
@@ -3109,7 +3126,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       if (stale(heads)) mark(heads, () => header);
     }
     for (const t of times) {
-      const s = shortHour(t.textContent);
+      const s = hourOf(t);
       if (t.getAttribute('data-olkt-short') !== s.label) t.setAttribute('data-olkt-short', s.label);
       t.toggleAttribute('data-olkt-off', s.h24 < 9 || s.h24 >= 17);
     }
@@ -3123,8 +3140,9 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       // Outlook reuses tile nodes, and the Join row comes and goes: no other row keeps a mark.
       for (const r of rows) if (r !== title && r.hasAttribute('data-olkt-time')) r.removeAttribute('data-olkt-time');
       if (!title) continue;
-      if (!m) { title.removeAttribute('data-olkt-time'); continue; } // Outlook reuses tile nodes
-      const when = m[2] === m[4] ? `${m[1]} to ${m[3]} ${m[4]}` : `${m[1]} ${m[2]} to ${m[3]} ${m[4]}`;
+      const it = m ? null : calItem(tile);
+      if (!m && !(it && sameDay(it))) { title.removeAttribute('data-olkt-time'); continue; } // Outlook reuses tile nodes
+      const when = !m ? timeRange(it.Start, it.End) : m[2] === m[4] ? `${m[1]} to ${m[3]} ${m[4]}` : `${m[1]} ${m[2]} to ${m[3]} ${m[4]}`;
       if (title.getAttribute('data-olkt-time') !== when) title.setAttribute('data-olkt-time', when);
     }
     if (cfg.calendarOverlap !== false && document.querySelector('[data-tabid="surfaceHeader_timeStripHeader"]')) ensureOverlap();
@@ -3198,7 +3216,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     let tries = 0;
     const tick = () => {
       const b = [...document.querySelectorAll('button,[role="button"]')]
-        .find(n => n.offsetParent && /view event/i.test(n.getAttribute('aria-label') || ''));
+        .find(n => n.offsetParent && (/view event/i.test(n.getAttribute('aria-label') || '') || (!!n.closest('.ms-Callout') && !!n.querySelector('[data-icon-name="FullScreen"]'))));
       if (b) { b.click(); return; }
       if (++tries < 25) setTimeout(tick, 100);
     };
@@ -3211,8 +3229,13 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       const m = /^(.*?), (\d{1,2}:\d{2} [AP]M) to (\d{1,2}:\d{2} [AP]M), /.exec(label);
       // Events with an icon start their label with it ("Gym icon, Gym Session, ...").
       const title = s => s.replace(/^[A-Za-z ]+ icon, /, '');
-      return m ? { title: title(m[1]), from: m[2], to: m[3] } : { title: title(label).split(',')[0], from: '', to: '' };
+      if (m) return { title: title(m[1]), from: m[2], to: m[3] };
+      const it = calItem(v.it);
+      const subject = it && typeof it.Subject === 'string' ? it.Subject : title(label).split(',')[0];
+      return it && sameDay(it) ? { title: subject, from: timeOf(it.Start), to: timeOf(it.End), start: it.Start, end: it.End } : { title: subject, from: '', to: '' };
     };
+    // English times read "8:30 to 9:30 AM"; times read from the event are put as the locale puts a range.
+    const range = (a, b) => a.start && b.end ? timeRange(a.start, b.end) : `${a.from} to ${b.to}`;
     const s = Math.min(...list.map(v => v.s)), e = Math.max(...list.map(v => v.e));
     const first = parse(list.find(v => v.s === s)), last = parse(list.find(v => v.e === e));
     const t = el('div', 'olkt-merge');
@@ -3234,7 +3257,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     if (dayH > 0) rail.style.height = ((e - s) / 100) * dayH + 'px';
     const body = el('div', 'body'), pad = el('div', 'pad');
     const cn = el('div', 'cn', String(list.length));
-    cn.title = `${list.length} events, ${first.from} to ${last.to}`;
+    cn.title = `${list.length} events, ${range(first, last)}`;
     // Rows sit at their own start rather than in list order, so each lines up with its rail
     // segment. Starts closer together than a row is tall would collide, so a row is pushed
     // down to clear the one above it; the body scrolls, and hovering expands the card.
@@ -3246,7 +3269,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       const r = el('div', 'crow');
       r.setAttribute('role', 'button');
       r.tabIndex = 0;
-      r.title = `${info.title}, ${info.from} to ${info.to}`;
+      r.title = `${info.title}, ${range(info, info)}`;
       // The tile's own color strip (a narrow colored box at its left) marks the row and segment.
       const strip = [...v.it.querySelectorAll('div')].find(d => d.getBoundingClientRect().width <= 8 && getComputedStyle(d).backgroundColor !== 'rgba(0, 0, 0, 0)');
       const edge = strip ? getComputedStyle(strip).backgroundColor : '';
@@ -3265,7 +3288,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       const name = el('b', null, info.title);
       // Only the title shares a line with the count badge, so the time keeps the full width.
       if (top < 18) name.style.paddingRight = '26px';
-      r.append(name, el('small', null, span(info.from, info.to)));
+      r.append(name, el('small', null, info.start ? timeRange(info.start, info.end) : span(info.from, info.to)));
       const id = v.it.getAttribute('data-calitemid');
       // Looked up at press time: Outlook may have re-created the tile since this was built.
       const live = () => document.querySelector(`[data-calitemid="${CSS.escape(id)}"]`);

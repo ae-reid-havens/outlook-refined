@@ -2142,6 +2142,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // ids for the left pane, and roles. (The region's aria-label, "date selection", is translated.)
   const CALPANE = '[data-app-section="CalendarModule"] #leftPaneScrollContainer';
   const CALNAV = `${CALPANE} > [role="navigation"]`;
+  const CAL_ENGLISH = '[aria-label^="date selection"]';
   const CALTILE = '[data-calitemid] [role="button"]';
   function calendarCss(out) {
     const w = CAL.paneWidth;
@@ -2961,26 +2962,37 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   };
 
   const shortHour = t => { const m = /^(\d{1,2})(?::\d{2})?\s*([AP])M$/i.exec(t.trim()); return m && { label: m[1] + m[2].toLowerCase(), h24: (Number(m[1]) % 12) + (/p/i.test(m[2]) ? 12 : 0) }; };
-  // A hidden navigation pane shows only as a negative margin on the view beside it (the
-  // toggle's label is the one other sign, and it is translated). Outlook slides that margin
-  // to minus its own pane width over 0.2s and touches nothing the observer sees, so the
-  // narrowed width has to go as the slide starts: a running slide is judged by where it is
-  // headed (its last keyframe), since Outlook also sends a stray transitionend as it starts.
+  // A hidden navigation pane shows only as a negative inline-start margin on the view beside
+  // it (the toggle's label is the one other sign, and it is translated). Outlook moves that
+  // margin to minus its own pane width (a 0.2s slide, which reduced motion does not stop),
+  // and touches nothing the mutation observer sees; the view's width changes with it, so a
+  // ResizeObserver catches every case on the first frame. A slide still running is judged by
+  // where it is headed (its last keyframe), not by where it is.
   const navView = () => document.getElementById('leftPaneContainer')?.parentElement?.nextElementSibling;
+  const MARGINS = { 'margin-left': 'marginLeft', 'margin-right': 'marginRight' };
   const navHidden = view => {
-    const slide = view.getAnimations().find(a => a.transitionProperty === 'margin-left');
-    const to = slide ? slide.effect.getKeyframes().at(-1).marginLeft : getComputedStyle(view).marginLeft;
-    return parseFloat(to) < 0;
+    const slide = view.getAnimations().find(a => MARGINS[a.transitionProperty]);
+    const to = slide ? slide.effect.getKeyframes().at(-1)[MARGINS[slide.transitionProperty]] : null;
+    const cs = getComputedStyle(view);
+    return parseFloat(to ?? Math.min(parseFloat(cs.marginLeft), parseFloat(cs.marginRight))) < 0;
   };
   const setNavHidden = h => { if (h !== document.documentElement.hasAttribute('data-olkt-nav-hidden')) document.documentElement.toggleAttribute('data-olkt-nav-hidden', h); };
-  const NAV_SLIDE = ['transitionrun', 'transitionstart', 'transitionend', 'transitioncancel'];
-  const onNavSlide = ev => { if (ev.propertyName === 'margin-left' && ev.target === navView()) setNavHidden(navHidden(ev.target)); };
+  let navWatched = null;
+  const navResize = new ResizeObserver(() => { if (navWatched && navWatched.isConnected) setNavHidden(navHidden(navWatched)); });
   function ensureCalendar() {
     const nav = document.querySelector(CALNAV);
     if (!nav) return;
-    // A page can open with the pane already hidden.
+    // Watch the view (React can replace it); unfound, keep the narrowed pane as before.
     const view = navView();
-    if (view) setNavHidden(navHidden(view));
+    if (view !== navWatched) {
+      navResize.disconnect();
+      navWatched = view || null;
+      if (view) navResize.observe(view); else setNavHidden(false);
+    }
+    // The passes below read English labels (12-hour times, the "Calendar" row), and in another
+    // display language they would misread them (an overlap merge would drop every time), so
+    // they run only where the date region carries its English label.
+    if (!nav.matches(CAL_ENGLISH)) return;
     // Account rows: label the primary "Calendar" row of each account with its short name.
     for (const head of S.calendarRowPerAccount ? nav.querySelectorAll('[id^="calendarAccountGroupHeader"]') : []) {
       const email = (/'([^']+)'/.exec(head.title) || [])[1];
@@ -3311,7 +3323,6 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     document.addEventListener('keydown', onDocKey, true);
     document.addEventListener('keydown', onWellKey, true);
     document.addEventListener('contextmenu', onColorContextMenu, true);
-    for (const t of NAV_SLIDE) document.addEventListener(t, onNavSlide, true);
     themeTimer = setInterval(onThemeTick, 2000);
     window.addEventListener('resize', onResize);
     window.addEventListener('beforeprint', onBeforePrint);
@@ -3330,7 +3341,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       document.removeEventListener('keydown', onDocKey, true);
       document.removeEventListener('keydown', onWellKey, true);
       document.removeEventListener('contextmenu', onColorContextMenu, true);
-      for (const t of NAV_SLIDE) document.removeEventListener(t, onNavSlide, true);
+      navResize.disconnect();
       clearInterval(themeTimer);
       restoreFolderColors();
       window.removeEventListener('resize', onResize);

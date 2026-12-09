@@ -644,7 +644,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     // the grip is absolutely positioned and stays full width.
     out.push(`.olkt-agenda{position:absolute;left:0;right:2px;bottom:0;z-index:15;box-sizing:border-box;display:flex;flex-direction:column;padding:0 ${Math.max(0, inset.right - 2)}px 6px ${inset.left}px;font-size:12px;color:var(--colorNeutralForeground1,#e6e6e6)}`);
     // Outlook hides the pane by sliding its own tree out; ours would stay behind.
-    out.push(`body:has(button[aria-label="Show navigation pane"]) ${PANE} :is(.olkt-agenda,.olkt-resize){display:none}`);
+    out.push(`:is(html[data-olkt-nav-hidden], body:has(button[aria-label="Show navigation pane"])) ${PANE} :is(.olkt-agenda,.olkt-resize){display:none}`);
     out.push(`.olkt-agenda::before{content:"";flex:none;height:1px;margin:0;background:var(--colorNeutralStroke2,#3a3a3a)}`);
     out.push(`.olkt-agenda-grip{position:absolute;left:0;right:0;top:-3px;height:7px;cursor:row-resize;z-index:2}`);
     out.push(`.olkt-agenda-grip:hover{background:var(--colorBrandStroke1,#4aa3f0);opacity:.5}`);
@@ -2986,32 +2986,36 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
 
   const shortHour = t => { const m = /^(\d{1,2})(?::\d{2})?\s*([AP])M$/i.exec(t.trim()); return m && { label: m[1] + m[2].toLowerCase(), h24: (Number(m[1]) % 12) + (/p/i.test(m[2]) ? 12 : 0) }; };
   // A hidden navigation pane shows only as a negative inline-start margin on the view beside
-  // it (the toggle's label is the one other sign, and it is translated). Outlook moves that
-  // margin to minus its own pane width (a 0.2s slide, which reduced motion does not stop),
-  // and touches nothing the mutation observer sees; the view's width changes with it, so a
-  // ResizeObserver catches every case on the first frame. A slide still running is judged by
-  // where it is headed (its last keyframe), not by where it is.
-  const navView = nav => nav.closest('#leftPaneContainer')?.parentElement?.nextElementSibling;
+  // it (the toggle's label is the one other sign, and it is translated): Outlook moves that
+  // margin to minus its own pane width, in a 0.2s slide that reduced motion does not stop.
+  // In Calendar nothing the mutation observer sees changes, but the view's width follows the
+  // margin, so a ResizeObserver catches it on the first frame. Mail swaps the element beside
+  // its pane (a 2px splitter at -2px while the pane shows, hence the -20px threshold), which
+  // ensure() sees. A slide still running is judged by where it is headed (its last keyframe).
   const MARGINS = { 'margin-left': 'marginLeft', 'margin-right': 'marginRight' };
   const navHidden = view => {
     const slide = view.getAnimations().find(a => MARGINS[a.transitionProperty]);
     const to = slide?.effect?.getKeyframes().at(-1)?.[MARGINS[slide.transitionProperty]] ?? null;
     const cs = getComputedStyle(view);
-    return parseFloat(to ?? Math.min(parseFloat(cs.marginLeft), parseFloat(cs.marginRight))) < 0;
+    return parseFloat(to ?? Math.min(parseFloat(cs.marginLeft), parseFloat(cs.marginRight))) < -20;
   };
   const setNavHidden = h => { if (h !== document.documentElement.hasAttribute('data-olkt-nav-hidden')) document.documentElement.toggleAttribute('data-olkt-nav-hidden', h); };
   let navWatched = null;
   const navResize = new ResizeObserver(() => { if (navWatched && navWatched.isConnected) setNavHidden(navHidden(navWatched)); });
+  function ensureNavHidden() {
+    // Calendar (only with a narrowed pane, the one rule there that reads it), else Mail.
+    const calNav = CAL.paneWidth ? document.querySelector(CALNAV) : null;
+    const view = calNav ? calNav.closest('#leftPaneContainer')?.parentElement?.nextElementSibling
+      : document.querySelector('[data-olkt-pane]')?.nextElementSibling;
+    if ((view || null) === navWatched) return;
+    navResize.disconnect();
+    navWatched = view || null;
+    if (view) navResize.observe(view);
+    setNavHidden(!!view && navHidden(view));
+  }
   function ensureCalendar() {
     const nav = document.querySelector(CALNAV);
     if (!nav) return;
-    // Watch the view (React can replace it); unfound, keep the narrowed pane as before.
-    const view = CAL.paneWidth ? navView(nav) : null;
-    if (view !== navWatched) {
-      navResize.disconnect();
-      navWatched = view || null;
-      if (view) navResize.observe(view); else setNavHidden(false);
-    }
     // The passes below read English labels (12-hour times, the "Calendar" row), and in another
     // display language they would misread them (an overlap merge would drop every time), so
     // they run only where the date region carries its English label.
@@ -3253,6 +3257,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     const navBlock = document.querySelector('[data-app-section="NavigationPane"]');
     const paneRegion = navBlock && navBlock.closest('[role="region"]');
     if (paneRegion && !paneRegion.hasAttribute('data-olkt-pane')) paneRegion.setAttribute('data-olkt-pane', '');
+    ensureNavHidden();
     ensureCalendar();
     ensureReading();
     ensureAgendaData();

@@ -380,7 +380,9 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // inside :is(), which leaves the specificity of every rule as it was.
   // The folder pane: the region that holds Outlook's NavigationPane block (marked in ensure()).
   const PANE = ':is([role="region"][aria-label="Navigation pane"], [data-olkt-pane])';
-  const NEW_BTN = '[data-app-section="Ribbon"] :is(button[aria-label="New"], button[data-unique-id="Ribbon-588"])';
+  // Outlook's New button: by its English label, else by its ribbon id.
+  const newButton = () => document.querySelector('[data-app-section="Ribbon"] button[aria-label="New"]')
+    || document.querySelector('[data-app-section="Ribbon"] button[data-unique-id="Ribbon-588"]');
   const ACCT_ROOT = '[role="treeitem"][aria-level="1"][id^="primaryMailboxRoot"]';
   const ACCT_LIST = `div:has(> div > ${ACCT_ROOT})`;
   const FAVS = '[data-olkt-favs]';
@@ -435,11 +437,20 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // A prop from the row's React fiber or the `depth - 1` components above it, read through
   // `pick`, which returns '' for a value it cannot use. Only the fiber drawn with the row's
   // current name counts.
+  // The fiber React last committed for a DOM node. The node keeps a pointer to the fiber it
+  // was created with, which after an update can be the stale half of the pair; the committed
+  // half is the one whose props are the node's current props.
+  function liveFiber(el) {
+    const keys = Object.keys(el);
+    const fk = keys.find(k => k.startsWith('__reactFiber$')), pk = keys.find(k => k.startsWith('__reactProps$'));
+    const f = fk && el[fk];
+    if (!f) return null;
+    return pk && f.alternate && f.memoizedProps !== el[pk] && f.alternate.memoizedProps === el[pk] ? f.alternate : f;
+  }
   function drawnFiber(el) {
-    const key = Object.keys(el).find(k => k.startsWith('__reactFiber$'));
     const name = el.getAttribute('data-folder-name');
     const drawn = f => f && f.memoizedProps && f.memoizedProps['data-folder-name'] === name;
-    let f = key && el[key];
+    let f = liveFiber(el);
     if (!drawn(f)) f = f && f.alternate;
     return drawn(f) ? f : null;
   }
@@ -793,7 +804,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       for (let i = 0; i < 40 && target.getAttribute('aria-selected') !== 'true'; i++) await sleep(50);
       await sleep(250);
     }
-    const newBtn = document.querySelector(NEW_BTN);
+    const newBtn = newButton();
     if (newBtn) newBtn.click();
   }
 
@@ -807,14 +818,14 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     if (existing) {
       if (!existing.querySelector('button:not(:has(> i))')) return; // every button has its icon
       // At startup the ribbon may not have its icon yet; add it once it exists.
-      const late = document.querySelector(`${NEW_BTN} i[data-icon-name]`);
+      const nb = newButton(), late = nb && nb.querySelector('i[data-icon-name]');
       if (late) existing.querySelectorAll('button').forEach(b => { if (!b.querySelector('i')) b.prepend(late.cloneNode(true)); });
       return;
     }
     const bar = document.createElement('div');
     bar.className = 'olkt-compose';
     // Same compose icon as Outlook's own New button.
-    const icon = document.querySelector(`${NEW_BTN} i[data-icon-name]`);
+    const nb = newButton(), icon = nb && nb.querySelector('i[data-icon-name]');
     for (const c of cfg.compose) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -1333,8 +1344,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
           || acct.color,
         repeating: i.CalendarItemType === 'Occurrence' || i.CalendarItemType === 'Exception',
         categories: i.Categories && i.Categories.length ? i.Categories : undefined,
-        // Teams names its location "Microsoft Teams meeting" in the organizer's language.
-        where: meetingLink(place) || /^microsoft teams meeting$/i.test(place) || (i.IsOnlineMeeting && /^[^,;]*microsoft teams[^,;]*$/i.test(place)) ? '' : place,
+        where: meetingLink(place) || /^microsoft teams meeting$/i.test(place) ? '' : place,
         join: joinIn(i.JoinOnlineMeetingUrl, place, i.Preview),
       };
       if (!e.join && joinsUntil && e.id && !allDay && (i.IsOnlineMeeting || /teams|zoom|webex|meet\b/i.test(place))
@@ -2009,7 +2019,9 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
 
   function folderMenu(node, item, x, y) {
     const at = locate(node);
-    const original = (folderData(item) || {}).name || (item.getAttribute('title') || node.folder).replace(/ - [\d,]+ items?( \([\d,]+ unread\))?$/, '');
+    const title = item.getAttribute('title') || '';
+    const stripped = title.replace(/ - [\d,]+ items?( \([\d,]+ unread\))?$/, '');
+    const original = stripped !== title ? stripped : (folderData(item) || {}).name || title || node.folder;
     // Each action looks its nodes up again when it runs: fresh state since the menu
     // opened may have replaced the tree these were read from.
     const self = () => findFolder(node.folder) || node;
@@ -2191,17 +2203,21 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // Each calendar pass reads Outlook's English labels first (what it was built on) and, where
   // they are missing or in another language, the data Outlook draws from: the event behind a
   // tile, the calendar behind a row, the Date behind a gutter label.
-  const fiberOf = el => { const k = el && Object.keys(el).find(n => n.startsWith('__reactFiber$')); return k ? el[k] : null; };
+  const fiberOf = el => el ? liveFiber(el) : null;
   const upProp = (el, prop, depth, ok) => {
     try { for (let f = fiberOf(el), i = 0; f && i < depth; f = f.return, i++) { const v = f.memoizedProps && f.memoizedProps[prop]; if (v && ok(v)) return v; } } catch {}
     return null;
   };
   const calItem = el => upProp(el && el.closest('[data-calitemid]'), 'item', 3, v => v.Start instanceof Date && v.End instanceof Date);
-  const calEntry = opt => upProp(opt, 'calendarEntry', 10, v => typeof v === 'object');
+  const calEntry = opt => upProp(opt, 'calendarEntry', 9, v => typeof v === 'object' && typeof v.CalendarName === 'string');
   const gutterHour = t => { const d = upProp(t, 'time', 2, v => v instanceof Date); return d ? d.getHours() : null; };
+  // Outlook's dates keep its own time zone (getHours and the rest answer in it), so a time is
+  // put from those fields on a plain local date: formatting the instant would use Windows' zone.
   let hhmm = null;
-  const timeRange = (a, b) => (hhmm || (hhmm = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' }))).formatRange(a, b);
-  const timeOf = d => (hhmm || (hhmm = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' }))).format(d);
+  const fmt = () => hhmm || (hhmm = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' }));
+  const wall = d => new Date(2000, 0, 1, d.getHours(), d.getMinutes());
+  const timeRange = (a, b) => fmt().formatRange(wall(a), wall(b));
+  const timeOf = d => fmt().format(wall(d));
   // A timed event within one day: the only kind whose time fits a tile line.
   const sameDay = it => !it.IsAllDayEvent && it.Start.toDateString() === it.End.toDateString();
   function calendarCss(out) {
@@ -2231,7 +2247,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     }
     if (S.calendarRowPerAccount) {
       out.push(`${CALNAV} div:has(> [id^="calendarAccountGroupHeader"][aria-expanded="true"]):has(~ div [data-olkt-label]){display:none}`);
-      out.push(`${CALNAV} :is(button[title="Show all calendars"], div:has(> [id^="calendarAccountGroupHeader"]) + div > button){display:none}`);
+      out.push(`${CALNAV} :is(button[title="Show all calendars"], div:has(> [id^="calendarAccountGroupHeader"]) + div > button:last-child){display:none}`);
       out.push(`[data-olkt-label]{visibility:hidden;position:relative}`);
       out.push(`[data-olkt-label]::after{content:attr(data-olkt-label);visibility:visible;position:absolute;left:0;top:0;white-space:nowrap}`);
     }
@@ -2657,8 +2673,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // else from its English "Mark as read" button.
   function rowUnread(row) {
     try {
-      const key = Object.keys(row).find(k => k.startsWith('__reactFiber$'));
-      for (let f = key && row[key], i = 0; f && i < 6; f = f.return, i++) {
+      for (let f = liveFiber(row), i = 0; f && i < 6; f = f.return, i++) {
         const d = f.memoizedProps && f.memoizedProps.mailListItemDataProps;
         if (d && typeof d.unreadCount === 'number') return d.unreadCount > 0;
       }
@@ -2714,10 +2729,12 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     for (const e of n.querySelectorAll('[id]')) e.removeAttribute('id');
     for (const e of n.querySelectorAll('[tabindex], input, button')) e.tabIndex = -1;
     for (const b of n.querySelectorAll('button[aria-label]')) b.remove();
-    // Hover actions (Delete, or whichever are set in Outlook) are titled icons with no text.
-    for (const d of n.querySelectorAll('[title]')) if (d.title === 'Delete' || (!d.textContent.trim() && d.querySelector(':scope > svg'))) { d.replaceChildren(); d.removeAttribute('title'); }
-    // What is left of the buttons is the unread bar ("Mark as read"), kept as decoration.
-    for (const e of n.querySelectorAll('button[title]')) e.removeAttribute('title');
+    // A message row's hover actions (Delete, or whichever are set in Outlook) are titled icons
+    // with no text, and what is left of its buttons is the unread bar ("Mark as read"), kept
+    // as decoration. Group headers keep everything but those English titles.
+    const row = n.matches('[role="option"]');
+    for (const d of n.querySelectorAll('[title]')) if (d.title === 'Delete' || (row && !d.textContent.trim() && d.querySelector(':scope > svg'))) { d.replaceChildren(); d.removeAttribute('title'); }
+    for (const e of n.querySelectorAll(row ? 'button[title]' : 'button[title^="Mark as"]')) e.removeAttribute('title');
   }
   function cloneGroup(name, open) {
     if (!tpl.group) return null;
@@ -3096,8 +3113,8 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       const label = (CAL.labels && CAL.labels[key]) || (cfg.accounts || {})[key] || key.split('@')[0];
       const group = head.parentElement.parentElement;
       for (const opt of group.querySelectorAll('[role="option"]')) {
-        const entry = calEntry(opt);
-        const name = entry ? (entry.IsDefaultCalendar ? entry.CalendarName : '') : (opt.title || '').endsWith(" calendar 'Calendar'") ? 'Calendar' : '';
+        let name = (opt.title || '').endsWith(" calendar 'Calendar'") ? 'Calendar' : '';
+        if (!name) { const entry = calEntry(opt); name = entry && entry.IsDefaultCalendar ? entry.CalendarName : ''; }
         if (!name) continue;
         const lbl = [...opt.querySelectorAll('div')].find(d => d.textContent.trim() === name);
         if (lbl && lbl.getAttribute('data-olkt-label') !== label) lbl.setAttribute('data-olkt-label', label);
@@ -3115,9 +3132,12 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     };
     // Gutter labels are whole hours stacked in one column; event tiles use <time> too. In
     // another language (or 24-hour time) the hour comes from the label's Date, shown as is.
-    const hourOf = t => { const s = shortHour(t.textContent); if (s) return s; const h = gutterHour(t); return h === null ? null : { label: String(h), h24: h }; };
-    const cols = !S.compactTimeZones ? [] : [...new Set([...document.querySelectorAll('time')].map(t => t.parentElement))]
-      .filter(c => [...c.children].filter(t => t.tagName === 'TIME' && (/^\d{1,2} [AP]M$/i.test(t.textContent.trim()) || gutterHour(t) !== null)).length >= 12);
+    const timeCols = !S.compactTimeZones ? [] : [...new Set([...document.querySelectorAll('time')].map(t => t.parentElement))];
+    const hourCol = test => c => [...c.children].filter(t => t.tagName === 'TIME' && test(t)).length >= 12;
+    let cols = timeCols.filter(hourCol(t => /^\d{1,2} [AP]M$/i.test(t.textContent.trim())));
+    const fromData = !cols.length;
+    if (fromData) cols = timeCols.filter(hourCol(t => gutterHour(t) !== null));
+    const hourOf = fromData ? t => { const h = gutterHour(t); return h === null ? null : { label: String(h), h24: h }; } : t => shortHour(t.textContent);
     const times = cols.flatMap(c => [...c.children].filter(t => t.tagName === 'TIME' && hourOf(t)));
     // Ordering reads layout, so it runs only when a column is new or no column is primary
     // (zones removed or swapped); this loop runs every frame.
@@ -3336,6 +3356,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     const navBlock = document.querySelector('[data-app-section="NavigationPane"]');
     const paneRegion = navBlock && navBlock.closest('[role="region"]');
     if (paneRegion && !paneRegion.hasAttribute('data-olkt-pane')) paneRegion.setAttribute('data-olkt-pane', '');
+    for (const old of document.querySelectorAll('[data-olkt-pane]')) if (old !== paneRegion) old.removeAttribute('data-olkt-pane');
     ensureNavHidden();
     ensureCalendar();
     ensureReading();

@@ -2,7 +2,7 @@
 // @id              outlook-refined
 // @name            Outlook Refined
 // @description     Restyles new Outlook: favorites groups, per-account compose buttons, folder colors, a resizable folder pane, an agenda with a month grid, the Other inbox under Focused, a tidier calendar and reading pane, and a print layout
-// @version         0.7.1
+// @version         0.7.2
 // @author          Analytic Endeavors
 // @github          https://github.com/ae-reid-havens
 // @include         olk.exe
@@ -2361,12 +2361,17 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // next to the grid) bright, the others dim and darker outside 9 to 5 in their zone.
   // Tiles: title and time; the location and organizer lines go.
   const CAL = cfg.calendar || {};
-  const CALNAV = '[role="navigation"][aria-label^="date selection"]';
+  // Hooks that hold in every display language: the module's data-app-section, Outlook's own
+  // ids for the left pane, and roles. (The region's aria-label, "date selection", is translated.)
+  const CALPANE = '[data-app-section="CalendarModule"] #leftPaneScrollContainer';
+  const CALNAV = `${CALPANE} > [role="navigation"]`;
   const CALTILE = '[data-calitemid] [role="button"]';
   function calendarCss(out) {
     const w = CAL.paneWidth;
     if (w) {
-      out.push(`body:not(:has(button[aria-label="Show navigation pane"])) div:has(> ${CALNAV}){width:${w}px!important;min-width:${w}px!important;max-width:${w}px!important}`);
+      // Not while the navigation pane is hidden: Outlook then slides the view left by its own
+      // pane width (234px), so a narrowed pane would leave the view's edge under the left rail.
+      out.push(`html:not([data-olkt-nav-hidden]) ${CALPANE}{width:${w}px!important;min-width:${w}px!important;max-width:${w}px!important}`);
       // The month picker is a fixed 7 x 28px table in 12px padding; tighten both to fit.
       out.push(`${CALNAV} div:has(> [role="grid"]){padding-left:4px!important;padding-right:4px!important}`);
       out.push(`${CALNAV} div:has([role="grid"]){width:auto!important;max-width:100%!important;box-sizing:border-box}`);
@@ -3179,9 +3184,26 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   };
 
   const shortHour = t => { const m = /^(\d{1,2})(?::\d{2})?\s*([AP])M$/i.exec(t.trim()); return m && { label: m[1] + m[2].toLowerCase(), h24: (Number(m[1]) % 12) + (/p/i.test(m[2]) ? 12 : 0) }; };
+  // A hidden navigation pane shows only as a negative margin on the view beside it (the
+  // toggle's label is the one other sign, and it is translated). Outlook slides that margin
+  // to minus its own pane width over 0.2s and touches nothing the observer sees, so the
+  // narrowed width has to go as the slide starts: a running slide is judged by where it is
+  // headed (its last keyframe), since Outlook also sends a stray transitionend as it starts.
+  const navView = () => document.getElementById('leftPaneContainer')?.parentElement?.nextElementSibling;
+  const navHidden = view => {
+    const slide = view.getAnimations().find(a => a.transitionProperty === 'margin-left');
+    const to = slide ? slide.effect.getKeyframes().at(-1).marginLeft : getComputedStyle(view).marginLeft;
+    return parseFloat(to) < 0;
+  };
+  const setNavHidden = h => { if (h !== document.documentElement.hasAttribute('data-olkt-nav-hidden')) document.documentElement.toggleAttribute('data-olkt-nav-hidden', h); };
+  const NAV_SLIDE = ['transitionrun', 'transitionstart', 'transitionend', 'transitioncancel'];
+  const onNavSlide = ev => { if (ev.propertyName === 'margin-left' && ev.target === navView()) setNavHidden(navHidden(ev.target)); };
   function ensureCalendar() {
     const nav = document.querySelector(CALNAV);
     if (!nav) return;
+    // A page can open with the pane already hidden.
+    const view = navView();
+    if (view) setNavHidden(navHidden(view));
     // Account rows: label the primary "Calendar" row of each account with its short name.
     for (const head of S.calendarRowPerAccount ? nav.querySelectorAll('[id^="calendarAccountGroupHeader"]') : []) {
       const email = (/'([^']+)'/.exec(head.title) || [])[1];
@@ -3512,6 +3534,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     document.addEventListener('keydown', onDocKey, true);
     document.addEventListener('keydown', onWellKey, true);
     document.addEventListener('contextmenu', onColorContextMenu, true);
+    for (const t of NAV_SLIDE) document.addEventListener(t, onNavSlide, true);
     themeTimer = setInterval(onThemeTick, 2000);
     window.addEventListener('resize', onResize);
     window.addEventListener('beforeprint', onBeforePrint);
@@ -3530,6 +3553,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       document.removeEventListener('keydown', onDocKey, true);
       document.removeEventListener('keydown', onWellKey, true);
       document.removeEventListener('contextmenu', onColorContextMenu, true);
+      for (const t of NAV_SLIDE) document.removeEventListener(t, onNavSlide, true);
       clearInterval(themeTimer);
       restoreFolderColors();
       window.removeEventListener('resize', onResize);
@@ -3548,7 +3572,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       });
       document.querySelectorAll(OURS).forEach(n => n.remove());
       document.querySelectorAll('[data-olkt-favs]').forEach(n => n.removeAttribute('data-olkt-favs'));
-      for (const a of ['data-olkt-label', 'data-olkt-tz', 'data-olkt-short', 'data-olkt-off', 'data-olkt-time', 'data-olkt-chip', 'data-olkt-open', 'data-olkt-othertab', 'data-olkt-ov', 'data-olkt-sig', 'data-olkt-merges', 'data-olkt-marked', 'data-olkt-quoted', 'data-olkt-collapsed', 'data-olkt-acct'])document.querySelectorAll(`[${a}]`).forEach(n => n.removeAttribute(a));
+      for (const a of ['data-olkt-nav-hidden', 'data-olkt-label', 'data-olkt-tz', 'data-olkt-short', 'data-olkt-off', 'data-olkt-time', 'data-olkt-chip', 'data-olkt-open', 'data-olkt-othertab', 'data-olkt-ov', 'data-olkt-sig', 'data-olkt-merges', 'data-olkt-marked', 'data-olkt-quoted', 'data-olkt-collapsed', 'data-olkt-acct'])document.querySelectorAll(`[${a}]`).forEach(n => n.removeAttribute(a));
       delete window.__olkt;
       store.stop();
       if (full) session.stop();

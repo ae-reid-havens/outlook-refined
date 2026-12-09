@@ -2596,6 +2596,18 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // Focused tab), so the Other section is drawn by Outlook's CSS. Cached, because the list
   // only renders what is on screen; the hand-built rows below are the fallback.
   const tpl = { read: null, unread: null, group: null, tab: null };
+  // A message row's unread state, from the data Outlook draws it with (any display language),
+  // else from its English "Mark as read" button.
+  function rowUnread(row) {
+    try {
+      const key = Object.keys(row).find(k => k.startsWith('__reactFiber$'));
+      for (let f = key && row[key], i = 0; f && i < 6; f = f.return, i++) {
+        const d = f.memoizedProps && f.memoizedProps.mailListItemDataProps;
+        if (d && typeof d.unreadCount === 'number') return d.unreadCount > 0;
+      }
+    } catch {}
+    return !!row.querySelector('button[title="Mark as read"]');
+  }
   const pathOf = (node, root) => { const p = []; for (let n = node; n !== root; n = n.parentElement) p.unshift([...n.parentElement.children].indexOf(n)); return p; };
   const nodeAt = (root, path) => path.reduce((n, i) => n && n.children[i], root);
   function captureTemplates(col) {
@@ -2604,7 +2616,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     const seen = {};
     for (const row of lb.querySelectorAll('[role="option"]')) {
       if (row.getAttribute('aria-selected') === 'true' || row.querySelector('[aria-expanded]') || row.getBoundingClientRect().height === 0) continue;
-      const kind = row.querySelector('button[title="Mark as read"]') ? 'unread' : 'read';
+      const kind = rowUnread(row) ? 'unread' : 'read';
       if (seen[kind]) continue;
       const img = row.querySelector('[role="img"]');
       const initials = img && [...img.querySelectorAll('span')].find(s => s.children.length === 0 && s.textContent.trim());
@@ -2645,8 +2657,10 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     for (const e of n.querySelectorAll('[id]')) e.removeAttribute('id');
     for (const e of n.querySelectorAll('[tabindex], input, button')) e.tabIndex = -1;
     for (const b of n.querySelectorAll('button[aria-label]')) b.remove();
-    for (const d of n.querySelectorAll('[title="Delete"]')) d.replaceChildren();
-    for (const e of n.querySelectorAll('[title="Delete"], button[title^="Mark as"]')) e.removeAttribute('title');
+    // Hover actions (Delete, or whichever are set in Outlook) are titled icons with no text.
+    for (const d of n.querySelectorAll('[title]')) if (d.title === 'Delete' || (!d.textContent.trim() && d.querySelector(':scope > svg'))) { d.replaceChildren(); d.removeAttribute('title'); }
+    // What is left of the buttons is the unread bar ("Mark as read"), kept as decoration.
+    for (const e of n.querySelectorAll('button[title]')) e.removeAttribute('title');
   }
   function cloneGroup(name, open) {
     if (!tpl.group) return null;

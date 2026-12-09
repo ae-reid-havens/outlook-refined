@@ -2,7 +2,7 @@
 // @id              outlook-refined
 // @name            Outlook Refined
 // @description     Restyles new Outlook: favorites groups, per-account compose buttons, folder colors, a resizable folder pane, an agenda with a month grid, the Other inbox under Focused, a tidier calendar and reading pane, and a print layout
-// @version         0.7.0
+// @version         0.7.1
 // @author          Analytic Endeavors
 // @github          https://github.com/ae-reid-havens
 // @include         olk.exe
@@ -2371,12 +2371,19 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       out.push(`${CALNAV} div:has(> [role="grid"]){padding-left:4px!important;padding-right:4px!important}`);
       out.push(`${CALNAV} div:has([role="grid"]){width:auto!important;max-width:100%!important;box-sizing:border-box}`);
       out.push(`${CALNAV} [role="grid"]{margin-left:0!important;width:auto!important}`);
-      out.push(`${CALNAV} div:has(> button[aria-label*="select to change the month"]){width:auto!important}`);
-      // The month and year button also carries a 20px left indent, which at a narrowed pane is
-      // the difference between fitting and not: measured at 180px, the header splits as 20px
-      // margin, 91px button and 56px arrows, while the longest labels ("September 2027") need
-      // 104px and the button clips at overflow hidden. Dropping the indent gives it 111px.
-      out.push(`${CALNAV} button[aria-label*="select to change the month"]{flex:1 1 auto!important;min-width:0!important;width:auto!important;margin-left:0!important;padding-left:3px!important}`);
+      out.push(`${CALNAV} .fui-CalendarDay__header{width:auto!important}`);
+      // The month and year label (a button, or a plain div while the month is collapsed) also
+      // carries a 20px left indent, which at a narrowed pane is the difference between fitting
+      // and not: measured at 180px, the header splits as 20px margin, 91px button and 56px
+      // arrows, while the longest labels ("September 2027") need 104px and the button clips at
+      // overflow hidden. Dropping the indent gives it 111px.
+      // Outlook's "Date selector" chevron (collapse or expand the month) is absolutely placed
+      // 9px in and 32px wide, right over that indent, so it covers the month's first letters.
+      // Pull it to the pane edge at 22px and start the label's text 15px in, just past it; the
+      // two arrows go from 28px to 22px each to pay for that, leaving 108px of text.
+      out.push(`${CALNAV} .fui-CalendarDay__monthAndYear{flex:1 1 auto!important;min-width:0!important;width:auto!important;margin-left:0!important;padding-left:15px!important}`);
+      out.push(`${CALNAV} button[aria-expanded]:has(+ div [role="grid"]){margin-left:0!important;width:22px!important;min-width:22px!important;padding:0!important}`);
+      out.push(`${CALNAV} .fui-CalendarDay__headerIconButton{flex-basis:22px!important;width:22px!important;min-width:22px!important}`);
       out.push(`${CALNAV} [role="grid"] :is(td,th){padding-left:0!important;padding-right:0!important}`);
     }
     if (S.calendarRowPerAccount) {

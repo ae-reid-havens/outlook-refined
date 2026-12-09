@@ -2,7 +2,7 @@
 // @id              outlook-refined
 // @name            Outlook Refined
 // @description     Restyles new Outlook: favorites groups, per-account compose buttons, folder colors, a resizable folder pane, an agenda with a month grid, the Other inbox under Focused, a tidier calendar and reading pane, and a print layout
-// @version         0.7.2
+// @version         0.8.0
 // @author          Analytic Endeavors
 // @github          https://github.com/ae-reid-havens
 // @include         olk.exe
@@ -70,11 +70,12 @@ panes, ribbon and buttons go, panes that scroll are released so nothing is cut
 off, quoted replies can be lightened or dropped, pictures and tables are kept
 whole, and anything too wide for the page is scaled down to fit.
 
-**Known limits.** Most features find Outlook's own elements by English labels
-("Focused", "Other", "Navigation pane", "Reading Pane") and read times written
-as 1:30 PM, so in another display language, or with a 24-hour clock, those
-parts quietly do nothing. The folder pane, the agenda and the print layout are
-the parts that depend on this most.
+**Display languages.** Outlook's parts, folders, messages and events are read
+from Outlook's own data, so the mod works in any display language and with a
+24-hour clock. Two things still read English words: the compact blocked-content
+bar knows only Outlook's English notice, and print's quoted-reply handling knows
+only reply headers written in English ("From:", "Sent:"), which follow the
+sender's language. The mod's own menus and labels are in English.
 */
 // ==/WindhawkModReadme==
 

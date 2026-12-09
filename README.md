@@ -174,9 +174,11 @@ None of these break anything, but each one looks like a bug if it arrives unanno
 - An account's events show up once Outlook has made its first call for that account in this
   session, usually within a few seconds of starting. Until then the agenda says which account it
   is still waiting for.
-- Most tweaks find Outlook's own elements by their English labels ("Focused", "Other",
-  "Navigation pane", "Reading Pane") and read times written as 1:30 PM. In another display
-  language, or with a 24-hour clock, those parts quietly do nothing.
+- Outlook's parts, folders, messages and events are read from Outlook's own data, so the mod
+  works in any display language and with a 24-hour clock. Two things still read English words:
+  the compact blocked-content bar knows only Outlook's English notice, and print's quoted-reply
+  handling knows only reply headers written in English ("From:", "Sent:"), which follow the
+  sender's language. The mod's own menus and labels are in English.
 - Microsoft updates Outlook often. A tweak that leans on something they move will stop working
   on its own, and only that tweak: the mod changes nothing in Outlook itself.
 

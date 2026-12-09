@@ -1333,7 +1333,8 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
           || acct.color,
         repeating: i.CalendarItemType === 'Occurrence' || i.CalendarItemType === 'Exception',
         categories: i.Categories && i.Categories.length ? i.Categories : undefined,
-        where: meetingLink(place) || /^microsoft teams meeting$/i.test(place) ? '' : place,
+        // Teams names its location "Microsoft Teams meeting" in the organizer's language.
+        where: meetingLink(place) || /^microsoft teams meeting$/i.test(place) || (i.IsOnlineMeeting && /^[^,;]*microsoft teams[^,;]*$/i.test(place)) ? '' : place,
         join: joinIn(i.JoinOnlineMeetingUrl, place, i.Preview),
       };
       if (!e.join && joinsUntil && e.id && !allDay && (i.IsOnlineMeeting || /teams|zoom|webex|meet\b/i.test(place))
@@ -2577,8 +2578,9 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     if (!lb) return v;
     const cx = col.getBoundingClientRect().x;
     const px = n => Math.round(n) + 'px';
-    // Real words only: icon fonts draw their glyphs as text too.
-    const leafText = (root, minX) => [...root.querySelectorAll('*')].find(e => e.children.length === 0 && /[A-Za-z0-9]{2}/.test(e.textContent) && e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().x >= minX);
+    // Real words only, in any script: icon fonts draw their glyphs as text too, from the
+    // private use area, which is neither letter nor digit.
+    const leafText = (root, minX) => [...root.querySelectorAll('*')].find(e => e.children.length === 0 && /[\p{L}\p{N}]{2}/u.test(e.textContent) && e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().x >= minX);
     const g = lb.querySelector('[role="button"][aria-expanded]');
     if (g) {
       const s = getComputedStyle(g), gt = leafText(g, 0);

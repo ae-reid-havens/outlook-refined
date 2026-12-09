@@ -363,7 +363,12 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   paneWidth = paneWidth || cfg.paneWidth;
 
   const q = s => '"' + CSS.escape(s) + '"';
-  const PANE = '[role="region"][aria-label="Navigation pane"]';
+  // Outlook's parts are found by hooks that hold in every display language (data-app-section,
+  // data-test-id, ids, or our own marker), each with its English label kept as a fallback
+  // inside :is(), which leaves the specificity of every rule as it was.
+  // The folder pane: the region that holds Outlook's NavigationPane block (marked in ensure()).
+  const PANE = ':is([role="region"][aria-label="Navigation pane"], [data-olkt-pane])';
+  const NEW_BTN = '[data-app-section="Ribbon"] :is(button[aria-label="New"], button[data-unique-id="Ribbon-588"])';
   const ACCT_ROOT = '[role="treeitem"][aria-level="1"][id^="primaryMailboxRoot"]';
   const ACCT_LIST = `div:has(> div > ${ACCT_ROOT})`;
   const FAVS = '[data-olkt-favs]';
@@ -752,7 +757,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       for (let i = 0; i < 40 && target.getAttribute('aria-selected') !== 'true'; i++) await sleep(50);
       await sleep(250);
     }
-    const newBtn = document.querySelector('[data-app-section="Ribbon"] button[aria-label="New"]');
+    const newBtn = document.querySelector(NEW_BTN);
     if (newBtn) newBtn.click();
   }
 
@@ -766,14 +771,14 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     if (existing) {
       if (!existing.querySelector('button:not(:has(> i))')) return; // every button has its icon
       // At startup the ribbon may not have its icon yet; add it once it exists.
-      const late = document.querySelector('[data-app-section="Ribbon"] button[aria-label="New"] i[data-icon-name]');
+      const late = document.querySelector(`${NEW_BTN} i[data-icon-name]`);
       if (late) existing.querySelectorAll('button').forEach(b => { if (!b.querySelector('i')) b.prepend(late.cloneNode(true)); });
       return;
     }
     const bar = document.createElement('div');
     bar.className = 'olkt-compose';
     // Same compose icon as Outlook's own New button.
-    const icon = document.querySelector('[data-app-section="Ribbon"] button[aria-label="New"] i[data-icon-name]');
+    const icon = document.querySelector(`${NEW_BTN} i[data-icon-name]`);
     for (const c of cfg.compose) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -2149,7 +2154,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     if (w) {
       // Not while the navigation pane is hidden: Outlook then slides the view left by its own
       // pane width (234px), so a narrowed pane would leave the view's edge under the left rail.
-      out.push(`html:not([data-olkt-nav-hidden]) ${CALPANE}{width:${w}px!important;min-width:${w}px!important;max-width:${w}px!important}`);
+      out.push(`html:not([data-olkt-nav-hidden]) body:not(:has(button[aria-label="Show navigation pane"])) ${CALPANE}{width:${w}px!important;min-width:${w}px!important;max-width:${w}px!important}`);
       // The month picker is a fixed 7 x 28px table in 12px padding; tighten both to fit.
       out.push(`${CALNAV} div:has(> [role="grid"]){padding-left:4px!important;padding-right:4px!important}`);
       out.push(`${CALNAV} div:has([role="grid"]){width:auto!important;max-width:100%!important;box-sizing:border-box}`);
@@ -2315,8 +2320,22 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     const m = /\(([^)\s]+@[^)\s]+)\)/.exec(name);
     return ((m ? m[1] : primary()) || '').toLowerCase() || null;
   }
+  // Outlook's Focused and Other tabs: by their English names, or else, in another display
+  // language, the message list's two-tab list (Focused first). A tab's name is its text leaf
+  // that is not a number (the unread count).
+  function inboxTabs() {
+    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    let focused = tabs.find(t => t.textContent.startsWith('Focused'));
+    let other = tabs.find(t => t.textContent.startsWith('Other'));
+    if (!focused) {
+      const list = [...document.querySelectorAll('[data-app-section="MessageList"] [role="tablist"]')].find(l => l.querySelectorAll('[role="tab"]').length === 2);
+      if (list) [focused, other] = list.querySelectorAll('[role="tab"]');
+    }
+    return { focused: focused || null, other: other || null };
+  }
+  const tabName = tab => tab && [...tab.querySelectorAll('span')].find(x => !x.children.length && x.textContent.trim() && !/^[\d,]+$/.test(x.textContent.trim()));
   function focusedTabActive() {
-    const tab = [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.startsWith('Focused'));
+    const tab = inboxTabs().focused;
     return !!tab && tab.getAttribute('aria-selected') === 'true';
   }
 
@@ -2326,7 +2345,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     const account = col && otherSplit && focusedTabActive() ? inboxAccount() : null;
     if (!account) { if (otherEl) { otherEl.remove(); otherEl = null; } return; }
     // Other shows below Focused, so its tab goes (CSS hides it while the section works).
-    const otherTab = [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.startsWith('Other'));
+    const otherTab = inboxTabs().other;
     if (otherTab && !otherTab.hasAttribute('data-olkt-othertab')) otherTab.setAttribute('data-olkt-othertab', '');
     if (account !== otherAccount) { other = null; otherAccount = account; otherLimit = OTHER_PAGE; askOther(); }
     else if (Date.now() - otherAsked > OTHER_REFRESH) askOther();
@@ -2364,23 +2383,27 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       // Outlook's own Focused tab, relabeled, at the same spot in a header of the same size.
       const tab = tpl.tab.node.cloneNode(true);
       let label = null;
-      for (const s of tab.querySelectorAll('span')) if (s.children.length === 0 && s.textContent.trim() === 'Focused') { s.textContent = 'Other'; label = s; }
+      // Named as Outlook names its own Other tab, in whatever language that is.
+      const otherName = (tabName(inboxTabs().other) || {}).textContent || 'Other';
+      // Every span with the Focused name: Fluent draws it twice, once to reserve the width.
+      const focusedName = (tabName(tab) || {}).textContent;
+      if (focusedName) for (const s of tab.querySelectorAll('span')) if (!s.children.length && s.textContent === focusedName) { s.textContent = otherName.trim(); label = s; }
       for (const b of tab.querySelectorAll('[role="tab"]')) { b.setAttribute('role', 'presentation'); b.tabIndex = -1; }
       // Lined up with the live Focused tab rather than the offset measured when the template
       // was taken: the card sits inside the message column, so that offset counted the
       // column's own padding a second time.
-      const live = [...document.querySelectorAll('[role="tab"]')].find(t => (t.textContent || '').trim().startsWith('Focused') && t.getBoundingClientRect().height > 0);
+      const live = [inboxTabs().focused].find(t => t && t.getBoundingClientRect().height > 0);
       const from = otherEl.getBoundingClientRect().x;
       const offset = live && live.parentElement ? Math.round(live.parentElement.getBoundingClientRect().x - from) : tpl.tab.x;
       tab.style.marginLeft = Math.max(0, offset) + 'px';
       tabEl = tab;
       ourLabel = label;
-      liveLabel = live ? [...live.querySelectorAll('span')].find(x => !x.children.length && x.textContent.trim() === 'Focused') || live : null;
+      liveLabel = live ? tabName(live) || live : null;
       head.classList.add('native');
       head.style.height = tpl.tab.h + 'px';
       if (tpl.tab.bg) head.style.background = tpl.tab.bg;
       head.append(tab);
-    } else head.append(el('span', null, 'Other'));
+    } else head.append(el('span', null, ((tabName(inboxTabs().other) || {}).textContent || 'Other').trim()));
     const list = el('div', 'olkt-other-list');
     if (!other) list.appendChild(el('div', 'olkt-none', 'Loading...'));
     else if (other.error) list.appendChild(el('div', 'olkt-none', 'Other inbox not available for this account'));
@@ -2457,11 +2480,11 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   try { otherSplit = store.getItem(OTHER_SPLIT_KEY) !== '0'; } catch {}
   let otherToggle = null;
   function ensureOtherToggle() {
-    const tab = [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.startsWith('Focused'));
+    const tab = inboxTabs().focused;
     const tablist = tab && tab.closest('[role="tablist"]');
     if (!tablist || !inboxAccount()) { if (otherToggle) { otherToggle.remove(); otherToggle = null; } return; }
     if (!otherToggle) {
-      const model = [...document.querySelectorAll(`${MSGLIST} button[aria-label]`)].find(b => b.getAttribute('aria-label') === 'Filter');
+      const model = document.querySelector(`${MSGLIST} #mailListFilterMenu`) || [...document.querySelectorAll(`${MSGLIST} button[aria-label]`)].find(b => b.getAttribute('aria-label') === 'Filter');
       otherToggle = model ? model.cloneNode(false) : el('button');
       for (const a of ['id', 'aria-haspopup', 'aria-expanded', 'data-tabid']) otherToggle.removeAttribute(a);
       otherToggle.classList.add('olkt-other-toggle');
@@ -2604,7 +2627,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     const g = lb.querySelector('[role="button"][aria-expanded="true"]');
     const gt = g && g.querySelector('[title]');
     if (gt) tpl.group = { node: g.cloneNode(true), title: pathOf(gt, g) };
-    const tab = [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.startsWith('Focused') && t.getAttribute('aria-selected') === 'true');
+    const tab = [inboxTabs().focused].find(t => t && t.getAttribute('aria-selected') === 'true');
     if (tab) {
       const wrap = tab.parentElement;
       let bar = wrap;
@@ -2687,7 +2710,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   let openRun = 0;
   async function openInOther(m) {
     const run = ++openRun, account = otherAccount;
-    const otherTab = () => [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.startsWith('Other'));
+    const otherTab = () => inboxTabs().other;
     const tab = otherTab();
     if (!tab) return;
     tab.click();
@@ -2757,8 +2780,8 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // Outlook prints the page itself (Ctrl+P goes straight to the browser's print view), so
   // print is a stylesheet: everything but the open message is hidden, the panes that scroll
   // are released so the whole message prints, and the message is laid out for paper.
-  const READING = '[role="main"][aria-label="Reading Pane"]';
-  const BODY = '[role="document"][aria-label="Message body"]';
+  const READING = ':is([role="main"][aria-label="Reading Pane"], [role="main"][data-app-section="MailReadCompose"])';
+  const BODY = ':is([role="document"][aria-label="Message body"], [data-test-id="mailMessageBodyContainer"] [role="document"])';
   // A4 and Letter are both at least 8.27in wide; 7.3in of that is printable at the usual
   // half-inch margins, which is 700px at the 96dpi CSS inch.
   const PRINT_WIDTH = 700;
@@ -2938,7 +2961,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       out.push(`[data-olkt-chip] .fui-MessageBarActions button{min-height:22px!important;height:22px!important;padding:0 8px!important;font-size:12px!important}`);
     }
     // A CSS length only (letters, digits, dot, percent), so a typo cannot break out of the rule.
-    if (/^[\w.%]+$/.test(cfg.readingWidth)) out.push(`[role="document"][aria-label="Message body"]{max-width:${cfg.readingWidth}}`);
+    if (/^[\w.%]+$/.test(cfg.readingWidth)) out.push(`${BODY}{max-width:${cfg.readingWidth}}`);
   }
   function ensureReading() {
     if (!S.blockedContentChip) return;
@@ -2949,7 +2972,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     }
   }
   // An opened recipient line closes again when another message is picked (the well node is reused).
-  const MSGLIST = '[role="complementary"][aria-label="Message list"]';
+  const MSGLIST = ':is([role="complementary"][aria-label="Message list"], [data-app-section="MessageList"] > [role="complementary"])';
   const closeWells = () => document.querySelectorAll(`${WELL}[data-olkt-open]`).forEach(w => w.removeAttribute('data-olkt-open'));
   const onWellPress = ev => {
     if (!S.oneLineRecipients || !ev.target.closest) return;
@@ -2968,11 +2991,11 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // and touches nothing the mutation observer sees; the view's width changes with it, so a
   // ResizeObserver catches every case on the first frame. A slide still running is judged by
   // where it is headed (its last keyframe), not by where it is.
-  const navView = () => document.getElementById('leftPaneContainer')?.parentElement?.nextElementSibling;
+  const navView = nav => nav.closest('#leftPaneContainer')?.parentElement?.nextElementSibling;
   const MARGINS = { 'margin-left': 'marginLeft', 'margin-right': 'marginRight' };
   const navHidden = view => {
     const slide = view.getAnimations().find(a => MARGINS[a.transitionProperty]);
-    const to = slide ? slide.effect.getKeyframes().at(-1)[MARGINS[slide.transitionProperty]] : null;
+    const to = slide?.effect?.getKeyframes().at(-1)?.[MARGINS[slide.transitionProperty]] ?? null;
     const cs = getComputedStyle(view);
     return parseFloat(to ?? Math.min(parseFloat(cs.marginLeft), parseFloat(cs.marginRight))) < 0;
   };
@@ -2983,7 +3006,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     const nav = document.querySelector(CALNAV);
     if (!nav) return;
     // Watch the view (React can replace it); unfound, keep the narrowed pane as before.
-    const view = navView();
+    const view = CAL.paneWidth ? navView(nav) : null;
     if (view !== navWatched) {
       navResize.disconnect();
       navWatched = view || null;
@@ -3227,6 +3250,9 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   }
   let agendaShown = false;
   function ensure() {
+    const navBlock = document.querySelector('[data-app-section="NavigationPane"]');
+    const paneRegion = navBlock && navBlock.closest('[role="region"]');
+    if (paneRegion && !paneRegion.hasAttribute('data-olkt-pane')) paneRegion.setAttribute('data-olkt-pane', '');
     ensureCalendar();
     ensureReading();
     ensureAgendaData();
@@ -3360,7 +3386,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       });
       document.querySelectorAll(OURS).forEach(n => n.remove());
       document.querySelectorAll('[data-olkt-favs]').forEach(n => n.removeAttribute('data-olkt-favs'));
-      for (const a of ['data-olkt-nav-hidden', 'data-olkt-label', 'data-olkt-tz', 'data-olkt-short', 'data-olkt-off', 'data-olkt-time', 'data-olkt-chip', 'data-olkt-open', 'data-olkt-othertab', 'data-olkt-ov', 'data-olkt-sig', 'data-olkt-merges', 'data-olkt-marked', 'data-olkt-quoted', 'data-olkt-collapsed', 'data-olkt-acct'])document.querySelectorAll(`[${a}]`).forEach(n => n.removeAttribute(a));
+      for (const a of ['data-olkt-pane', 'data-olkt-nav-hidden', 'data-olkt-label', 'data-olkt-tz', 'data-olkt-short', 'data-olkt-off', 'data-olkt-time', 'data-olkt-chip', 'data-olkt-open', 'data-olkt-othertab', 'data-olkt-ov', 'data-olkt-sig', 'data-olkt-merges', 'data-olkt-marked', 'data-olkt-quoted', 'data-olkt-collapsed', 'data-olkt-acct'])document.querySelectorAll(`[${a}]`).forEach(n => n.removeAttribute(a));
       delete window.__olkt;
       store.stop();
       if (full) session.stop();

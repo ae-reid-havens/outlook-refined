@@ -2138,12 +2138,18 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // next to the grid) bright, the others dim and darker outside 9 to 5 in their zone.
   // Tiles: title and time; the location and organizer lines go.
   const CAL = cfg.calendar || {};
-  const CALNAV = '[role="navigation"][aria-label^="date selection"]';
+  // Hooks that hold in every display language: the module's data-app-section, Outlook's own
+  // ids for the left pane, and roles. (The region's aria-label, "date selection", is translated.)
+  const CALPANE = '[data-app-section="CalendarModule"] #leftPaneScrollContainer';
+  const CALNAV = `${CALPANE} > [role="navigation"]`;
+  const CAL_ENGLISH = '[aria-label^="date selection"]';
   const CALTILE = '[data-calitemid] [role="button"]';
   function calendarCss(out) {
     const w = CAL.paneWidth;
     if (w) {
-      out.push(`body:not(:has(button[aria-label="Show navigation pane"])) div:has(> ${CALNAV}){width:${w}px!important;min-width:${w}px!important;max-width:${w}px!important}`);
+      // Not while the navigation pane is hidden: Outlook then slides the view left by its own
+      // pane width (234px), so a narrowed pane would leave the view's edge under the left rail.
+      out.push(`html:not([data-olkt-nav-hidden]) ${CALPANE}{width:${w}px!important;min-width:${w}px!important;max-width:${w}px!important}`);
       // The month picker is a fixed 7 x 28px table in 12px padding; tighten both to fit.
       out.push(`${CALNAV} div:has(> [role="grid"]){padding-left:4px!important;padding-right:4px!important}`);
       out.push(`${CALNAV} div:has([role="grid"]){width:auto!important;max-width:100%!important;box-sizing:border-box}`);
@@ -2956,9 +2962,37 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   };
 
   const shortHour = t => { const m = /^(\d{1,2})(?::\d{2})?\s*([AP])M$/i.exec(t.trim()); return m && { label: m[1] + m[2].toLowerCase(), h24: (Number(m[1]) % 12) + (/p/i.test(m[2]) ? 12 : 0) }; };
+  // A hidden navigation pane shows only as a negative inline-start margin on the view beside
+  // it (the toggle's label is the one other sign, and it is translated). Outlook moves that
+  // margin to minus its own pane width (a 0.2s slide, which reduced motion does not stop),
+  // and touches nothing the mutation observer sees; the view's width changes with it, so a
+  // ResizeObserver catches every case on the first frame. A slide still running is judged by
+  // where it is headed (its last keyframe), not by where it is.
+  const navView = () => document.getElementById('leftPaneContainer')?.parentElement?.nextElementSibling;
+  const MARGINS = { 'margin-left': 'marginLeft', 'margin-right': 'marginRight' };
+  const navHidden = view => {
+    const slide = view.getAnimations().find(a => MARGINS[a.transitionProperty]);
+    const to = slide ? slide.effect.getKeyframes().at(-1)[MARGINS[slide.transitionProperty]] : null;
+    const cs = getComputedStyle(view);
+    return parseFloat(to ?? Math.min(parseFloat(cs.marginLeft), parseFloat(cs.marginRight))) < 0;
+  };
+  const setNavHidden = h => { if (h !== document.documentElement.hasAttribute('data-olkt-nav-hidden')) document.documentElement.toggleAttribute('data-olkt-nav-hidden', h); };
+  let navWatched = null;
+  const navResize = new ResizeObserver(() => { if (navWatched && navWatched.isConnected) setNavHidden(navHidden(navWatched)); });
   function ensureCalendar() {
     const nav = document.querySelector(CALNAV);
     if (!nav) return;
+    // Watch the view (React can replace it); unfound, keep the narrowed pane as before.
+    const view = navView();
+    if (view !== navWatched) {
+      navResize.disconnect();
+      navWatched = view || null;
+      if (view) navResize.observe(view); else setNavHidden(false);
+    }
+    // The passes below read English labels (12-hour times, the "Calendar" row), and in another
+    // display language they would misread them (an overlap merge would drop every time), so
+    // they run only where the date region carries its English label.
+    if (!nav.matches(CAL_ENGLISH)) return;
     // Account rows: label the primary "Calendar" row of each account with its short name.
     for (const head of S.calendarRowPerAccount ? nav.querySelectorAll('[id^="calendarAccountGroupHeader"]') : []) {
       const email = (/'([^']+)'/.exec(head.title) || [])[1];
@@ -3307,6 +3341,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       document.removeEventListener('keydown', onDocKey, true);
       document.removeEventListener('keydown', onWellKey, true);
       document.removeEventListener('contextmenu', onColorContextMenu, true);
+      navResize.disconnect();
       clearInterval(themeTimer);
       restoreFolderColors();
       window.removeEventListener('resize', onResize);
@@ -3325,7 +3360,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       });
       document.querySelectorAll(OURS).forEach(n => n.remove());
       document.querySelectorAll('[data-olkt-favs]').forEach(n => n.removeAttribute('data-olkt-favs'));
-      for (const a of ['data-olkt-label', 'data-olkt-tz', 'data-olkt-short', 'data-olkt-off', 'data-olkt-time', 'data-olkt-chip', 'data-olkt-open', 'data-olkt-othertab', 'data-olkt-ov', 'data-olkt-sig', 'data-olkt-merges', 'data-olkt-marked', 'data-olkt-quoted', 'data-olkt-collapsed', 'data-olkt-acct'])document.querySelectorAll(`[${a}]`).forEach(n => n.removeAttribute(a));
+      for (const a of ['data-olkt-nav-hidden', 'data-olkt-label', 'data-olkt-tz', 'data-olkt-short', 'data-olkt-off', 'data-olkt-time', 'data-olkt-chip', 'data-olkt-open', 'data-olkt-othertab', 'data-olkt-ov', 'data-olkt-sig', 'data-olkt-merges', 'data-olkt-marked', 'data-olkt-quoted', 'data-olkt-collapsed', 'data-olkt-acct'])document.querySelectorAll(`[${a}]`).forEach(n => n.removeAttribute(a));
       delete window.__olkt;
       store.stop();
       if (full) session.stop();

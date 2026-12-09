@@ -298,14 +298,18 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     };
   })();
   const stored = (key, fallback) => { try { const v = JSON.parse(store.getItem(key)); return Array.isArray(v) ? v : fallback; } catch { return fallback; } };
-  // Pattern groups fill themselves with each account's folder of that name.
+  // Pattern groups fill themselves with each account's folder of that name. A shipped
+  // pattern, while it is left as shipped, also takes the folder of the type it names
+  // (Outlook's own type for it), which is how it finds that folder in another display language.
+  const SHIPPED_TYPES = new Map();
+  const shipped = (id, label, match, type, more) => { SHIPPED_TYPES.set(match, type); return { id, label, match, autoLabel: true, ...more, items: [] }; };
   const DEFAULT_FAVORITES = [
     { id: 'outgoing', label: 'Outgoing', items: [
-      { id: 'out-drafts', label: 'Drafts', match: '^drafts( \\(.*\\))?$', autoLabel: true, items: [] },
-      { id: 'out-sent', label: 'Sent', match: '^sent items( \\(.*\\))?$', autoLabel: true, items: [] },
-      { id: 'out-outbox', label: 'Outbox', match: '^outbox( \\(.*\\))?$', autoLabel: true, folded: true, items: [] },
+      shipped('out-drafts', 'Drafts', '^drafts( \\(.*\\))?$', 'drafts'),
+      shipped('out-sent', 'Sent', '^sent items( \\(.*\\))?$', 'sentitems'),
+      shipped('out-outbox', 'Outbox', '^outbox( \\(.*\\))?$', 'outbox', { folded: true }),
     ] },
-    { id: 'junk', label: 'Junk', match: '^(junk email|spam)( \\(.*\\))?$', autoLabel: true, items: [] },
+    shipped('junk', 'Junk', '^(junk email|spam)( \\(.*\\))?$', 'junkemail'),
   ];
   const lower = s => String(s || '').trim().toLowerCase();
   // Accounts in the saved drag order first, then the ones that only have a label.
@@ -351,9 +355,17 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   }
   // With several accounts Outlook usually suffixes every account's folders, the
   // primary's too; the plain name is the fallback for the primary only.
+  // In another display language the inbox has another name, so it is the inbox-type row
+  // carrying the account's address (or, for the primary, the one with none).
   const inboxOf = account => {
     const suffixed = `inbox (${account})`;
-    return !document.querySelector(row(suffixed)) && account === primary() ? 'inbox' : suffixed;
+    if (document.querySelector(row(suffixed))) return suffixed;
+    const inboxes = [...document.querySelectorAll('[role="treeitem"][data-folder-name]')]
+      .filter(r => (folderData(r) || {}).type === 'inbox').map(r => r.getAttribute('data-folder-name'));
+    const own = inboxes.find(n => lower(n).endsWith(`(${account})`));
+    if (own) return own;
+    if (account !== primary()) return suffixed;
+    return inboxes.find(n => !/\([^()]+@[^()]+\)$/.test(n)) || 'inbox';
   };
   let folds = {};
   try { folds = JSON.parse(store.getItem(FOLD_KEY) || '{}'); } catch {}
@@ -423,21 +435,37 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // A prop from the row's React fiber or the `depth - 1` components above it, read through
   // `pick`, which returns '' for a value it cannot use. Only the fiber drawn with the row's
   // current name counts.
+  function drawnFiber(el) {
+    const key = Object.keys(el).find(k => k.startsWith('__reactFiber$'));
+    const name = el.getAttribute('data-folder-name');
+    const drawn = f => f && f.memoizedProps && f.memoizedProps['data-folder-name'] === name;
+    let f = key && el[key];
+    if (!drawn(f)) f = f && f.alternate;
+    return drawn(f) ? f : null;
+  }
   function drawnProp(el, prop, depth, pick) {
     try {
-      const key = Object.keys(el).find(k => k.startsWith('__reactFiber$'));
-      const name = el.getAttribute('data-folder-name');
-      const drawn = f => f && f.memoizedProps && f.memoizedProps['data-folder-name'] === name;
-      let f = key && el[key];
-      if (!drawn(f)) f = f && f.alternate;
-      if (!drawn(f)) return '';
-      for (let i = 0; f && i < depth; f = f.return, i++) {
+      for (let f = drawnFiber(el), i = 0; f && i < depth; f = f.return, i++) {
         const v = f.memoizedProps && f.memoizedProps[prop];
         const got = v ? pick(v) : '';
         if (got) return got;
       }
     } catch {}
     return '';
+  }
+  // A folder row as Outlook's data has it, in any display language: its well-known type
+  // ('inbox', 'drafts', 'sentitems', 'outbox', 'junkemail' and so on, '' for the user's own
+  // folders), its item and unread counts, and its name as the row's tooltip gives it. Null
+  // when the row was not drawn from that data (then the English title is read instead).
+  function folderData(el) {
+    try {
+      for (let f = drawnFiber(el), i = 0; f && i < 3; f = f.return, i++) {
+        const p = f.memoizedProps;
+        if (p && typeof p.distinguishedFolderId === 'string')
+          return { type: p.distinguishedFolderId, total: p.totalCount, unread: p.unreadCount, name: typeof p.tooltipNameContent === 'string' ? p.tooltipNameContent : '' };
+      }
+    } catch {}
+    return null;
   }
   function accountOf(name, el) {
     const m = /\(([^()]+@[^()]+)\)$/.exec(name);
@@ -465,21 +493,29 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     }
     return re;
   }
+  // Whether a group's pattern takes a favorite: by its name, or by its type (see SHIPPED_TYPES).
+  function takes(group, name, el) {
+    if (!group.match || !name) return false;
+    if (pattern(group.match).test(name)) return true;
+    const type = SHIPPED_TYPES.get(group.match);
+    if (!type) return false;
+    el = el || document.querySelector(favRow(name));
+    return !!el && (folderData(el) || {}).type === type;
+  }
   function matchedIn(group) {
     if (!group.match) return [];
-    const re = pattern(group.match);
     const hidden = new Set(cfg.hide);
     const accountKeys = Object.keys(cfg.accounts || {}); // current, so a drag reorders these too
     return favoriteRows()
       .map(el => ({ el, name: el.getAttribute('data-folder-name') }))
-      .filter(({ name }) => name && re.test(name) && !hidden.has(name) && !findFolder(name))
+      .filter(({ el, name }) => name && takes(group, name, el) && !hidden.has(name) && !findFolder(name))
       .map(({ el, name }) => {
         const acct = accountOf(name, el);
         return { name, rank: accountKeys.indexOf(acct), label: group.autoLabel ? (cfg.accounts[acct] || acct || name) : undefined };
       })
       .sort((a, b) => (a.rank < 0 ? 99 : a.rank) - (b.rank < 0 ? 99 : b.rank));
   }
-  const matchesAnyGroup = name => groups().some(({ n: g }) => g.match && pattern(g.match).test(name));
+  const matchesAnyGroup = name => groups().some(({ n: g }) => takes(g, name));
 
   function save() {
     // Saved by the mod, per PC; other open Outlook windows read it when they next start.
@@ -796,9 +832,10 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   }
 
   // The count Outlook shows on each row, summed across a group, its subgroups and its
-  // pattern-matched folders, from Outlook's own row titles ("... - 42 items (3 unread)").
-  // Drafts and Outbox show their item count (Outlook's "[2]") rather than unread.
+  // pattern-matched folders, from the row's data, else its English title ("... - 42 items
+  // (3 unread)"). Drafts and Outbox show their item count (Outlook's "[2]") rather than unread.
   const ITEM_COUNT_FOLDER = /^(drafts|outbox)\b/i;
+  const ITEM_COUNT_TYPES = ['drafts', 'outbox'];
   function unreadIn(group) {
     const names = [];
     const collect = g => {
@@ -809,6 +846,8 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     let total = 0;
     for (const name of names) {
       const el = document.querySelector(favRow(name));
+      const d = el && folderData(el);
+      if (d && typeof d.total === 'number' && typeof d.unread === 'number') { total += ITEM_COUNT_TYPES.includes(d.type) ? d.total : d.unread; continue; }
       const title = (el && el.getAttribute('title')) || '';
       let m = ITEM_COUNT_FOLDER.test(name) ? /([\d,]+) items?\b/.exec(title) : /\(([\d,]+) unread\)/.exec(title);
       // Fallback for item counts: the "[2]" Outlook draws on the row itself.
@@ -1969,7 +2008,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
 
   function folderMenu(node, item, x, y) {
     const at = locate(node);
-    const original = (item.getAttribute('title') || node.folder).replace(/ - [\d,]+ items?( \([\d,]+ unread\))?$/, '');
+    const original = (folderData(item) || {}).name || (item.getAttribute('title') || node.folder).replace(/ - [\d,]+ items?( \([\d,]+ unread\))?$/, '');
     // Each action looks its nodes up again when it runs: fresh state since the menu
     // opened may have replaced the tree these were read from.
     const self = () => findFolder(node.folder) || node;
@@ -2316,7 +2355,8 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       return u ? ((u[1] || primary()).toLowerCase() || null) : null;
     }
     const name = sel.getAttribute('data-folder-name') || '';
-    if (!/^inbox\b/i.test(name)) return null;
+    const type = (folderData(sel) || {}).type;
+    if (type ? type !== 'inbox' : !/^inbox\b/i.test(name)) return null;
     const m = /\(([^)\s]+@[^)\s]+)\)/.exec(name);
     return ((m ? m[1] : primary()) || '').toLowerCase() || null;
   }

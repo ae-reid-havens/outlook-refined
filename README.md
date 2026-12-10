@@ -175,10 +175,12 @@ None of these break anything, but each one looks like a bug if it arrives unanno
   session, usually within a few seconds of starting. Until then the agenda says which account it
   is still waiting for.
 - Outlook's parts, folders, messages and events are read from Outlook's own data, so the mod
-  works in any display language and with a 24-hour clock. Two things still read English words:
-  the compact blocked-content bar knows only Outlook's English notice, and print's quoted-reply
-  handling knows only reply headers written in English ("From:", "Sent:"), which follow the
-  sender's language. The mod's own menus and labels are in English.
+  works in any display language and with a 24-hour clock. A few things still read English
+  words: the compact blocked-content bar knows only Outlook's English notice; print knows only
+  reply headers written in English ("From:", "Sent:"), which follow the sender's language, and
+  only the English "+2 others" recipient chip; "Hide 'Add account'" on its own finds that row by
+  its English name; and the agenda hides only the English "Microsoft Teams meeting" location.
+  The mod's own menus and labels are in English.
 - Microsoft updates Outlook often. A tweak that leans on something they move will stop working
   on its own, and only that tweak: the mod changes nothing in Outlook itself.
 

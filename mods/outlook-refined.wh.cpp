@@ -2441,14 +2441,18 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   const gutterHour = t => { const d = upProp(t, 'time', 2, v => v instanceof Date); return d ? d.getHours() : null; };
   // Outlook's dates keep its own time zone (getHours and the rest answer in it), so a time is
   // put from those fields on a plain local date: formatting the instant would use Windows' zone.
-  // Outlook's clock (12 or 24-hour) shows in its own day-view gutter: a label drawn for an
-  // afternoon hour that holds that hour's number ("13") is a 24-hour clock. Until a gutter has
-  // been seen (month view), the locale's own clock is used and the gutter looked for again.
+  // Outlook's clock (12 or 24-hour) shows in its own day-view gutter: a label drawn for 1 PM to
+  // 9 PM starts with one digit on a 12-hour clock and two on a 24-hour one, in any script's
+  // digits. Until a gutter has been seen (month view), the locale's own clock is used and the
+  // gutter looked for again.
   let hhmm = null, clockLooked = 0;
   const outlookClock = () => {
     for (const t of document.querySelectorAll('time')) {
       const h = gutterHour(t);
-      if (h !== null && h >= 13 && t.parentElement.querySelectorAll(':scope > time').length >= 12) return t.textContent.includes(String(h)) ? 'h23' : 'h12';
+      if (h === null || h < 13 || h > 21 || t.parentElement.querySelectorAll(':scope > time').length < 12) continue;
+      const run = (/\p{Nd}+/u.exec(t.textContent) || [''])[0].length;
+      if (run === 1) return 'h12';
+      if (run === 2) return 'h23';
     }
     return null;
   };
@@ -2460,8 +2464,9 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     return hhmm.f;
   };
   const wall = d => new Date(2000, 0, 1, d.getHours(), d.getMinutes());
-  // An event ending at midnight ends on the next day of the plain local date.
-  const timeRange = (a, b) => { const s = wall(a), e = wall(b); if (e < s) e.setDate(e.getDate() + 1); return fmt().formatRange(s, e); };
+  // An event ending at midnight ends before it starts on the plain local date; a range across
+  // two dates would print them, so its two times are put side by side instead.
+  const timeRange = (a, b) => { const s = wall(a), e = wall(b); return e < s ? `${fmt().format(s)} \u2013 ${fmt().format(e)}` : fmt().formatRange(s, e); };
   const timeOf = d => fmt().format(wall(d));
   // A timed event within one day: the only kind whose time fits a tile line.
   // Read through the date's own fields, which answer in Outlook's zone; an end at midnight the

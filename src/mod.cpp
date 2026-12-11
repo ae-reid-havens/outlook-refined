@@ -2,7 +2,7 @@
 // @id              outlook-refined
 // @name            Outlook Refined
 // @description     Restyles new Outlook: favorites groups, per-account compose buttons, folder colors, a resizable folder pane, an agenda with a month grid, the Other inbox under Focused, a tidier calendar and reading pane, snooze choices, and a print layout
-// @version         0.9.0
+// @version         0.9.1
 // @author          Analytic Endeavors
 // @github          https://github.com/ae-reid-havens
 // @include         olk.exe
@@ -68,7 +68,9 @@ readable body width. **Ribbon:** the group-name row under the buttons goes.
 **Snooze:** Outlook's snooze menus (Snooze in a message's right-click menu, and
 the ribbon's Snooze button) offer Later today, Tomorrow AM (9 AM), Tomorrow PM
 (1 PM), This weekend (Saturday 9 AM), Next Monday and Next Tuesday (9 AM), and
-Choose a date. Each choice is handed to Outlook's own snooze code inside the page,
+Choose a date. Later today shows while Outlook offers it, times follow Outlook's
+12 or 24-hour clock, and a choice a week out shows its date. Each choice is
+handed to Outlook's own snooze code inside the page,
 so the message is snoozed exactly as Outlook's own presets do it; the mod sends
 nothing itself. A message open in a window of its own keeps Outlook's presets.
 

@@ -57,6 +57,12 @@ group names under its buttons.
 ![The reading pane with To and Cc on one line and a compact blocked-content
 bar](docs/reading-pane.png)
 
+**Snooze.** Outlook's snooze menus, in a message's right-click menu and on the ribbon, offer
+Later today, Tomorrow AM (9 AM), Tomorrow PM (1 PM), This weekend (Saturday 9 AM), Next Monday
+and Next Tuesday (9 AM), and Choose a date. Each choice is handed to Outlook's own snooze code
+inside the page, so the message is snoozed exactly as Outlook's own presets do it, and the mod
+sends nothing itself.
+
 **Print.** Printing a message prints the message: the folder pane, message list, ribbon and
 buttons go, panes that scroll are released so nothing is cut off at the visible edge, text is
 black on white even when Outlook is in dark mode, quoted replies can be lightened or dropped,
@@ -122,6 +128,7 @@ folder holding the installer, the mod, your settings and a note with the one com
 | Reading pane, compact blocked-content bar | on | |
 | Reading pane, body width | 90ch | A CSS width, or empty for Outlook's own |
 | Ribbon, hide group names | on | |
+| Snooze choices | on | Later today, Tomorrow AM and PM, This weekend, Next Monday and Tuesday |
 | Print, compact header | on | Drops the avatar and action buttons |
 | Print, fit to the page width | only when too wide | Never, only when too wide, or always |
 | Print, keep pictures and tables whole | on | |
@@ -181,6 +188,9 @@ None of these break anything, but each one looks like a bug if it arrives unanno
   only the English "+2 others" recipient chip; "Hide 'Add account'" on its own finds that row by
   its English name; and the agenda hides only the English "Microsoft Teams meeting" location.
   The mod's own menus and labels are in English.
+- The snooze choices appear in the right-click Snooze menu and in the ribbon's Snooze menu while
+  it acts on the message list. A message open in a window or tab of its own keeps Outlook's own
+  presets, and so do both menus if an Outlook update moves the code the choices rely on.
 - Microsoft updates Outlook often. A tweak that leans on something they move will stop working
   on its own, and only that tweak: the mod changes nothing in Outlook itself.
 

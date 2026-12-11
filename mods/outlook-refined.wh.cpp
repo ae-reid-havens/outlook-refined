@@ -3635,22 +3635,32 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // Days from today: one for tomorrow, else to the next given weekday after today.
   const snoozeDays = (c, dow) => c.day === undefined ? 1 : (c.day - dow + 7) % 7 || 7;
   // Outlook's clock (12 or 24-hour) shows in its own presets' times: a 12-hour time carries a
-  // day-period mark (AM, PM, or the locale's own), a 24-hour one none. Latin marks count only
-  // as whole words, so "sam." (French Saturday) is not "am".
-  const DAY_MARKS = (() => {
-    const marks = new Set(['AM', 'PM']);
-    for (const loc of [undefined, document.documentElement.lang || undefined]) {
-      try {
-        const f = new Intl.DateTimeFormat(loc, { hour: 'numeric', hourCycle: 'h12' });
-        for (const h of [1, 13]) for (const p of f.formatToParts(new Date(2000, 0, 1, h))) {
-          const m = p.type === 'dayPeriod' && p.value.replace(/\s+/g, ' ').trim();
-          if (m) marks.add(m);
-        }
-      } catch {}
+  // day-period mark (AM, PM, or a locale's own), a 24-hour one none. A Latin or one-letter
+  // mark counts only with no letter beside it, so "sam." (French Saturday) is not "am" and
+  // the "م" inside an Arabic weekday is not PM; longer marks in other scripts count
+  // anywhere. The marks are gathered on first use, once Outlook has set its page language.
+  let dayMarks = null;
+  const snoozeH12 = time => {
+    if (!dayMarks) {
+      const marks = new Set(['AM', 'PM']);
+      for (const loc of [undefined, document.documentElement.lang || undefined, ...(navigator.languages || [])]) {
+        try {
+          const f = new Intl.DateTimeFormat(loc, { hour: 'numeric', hourCycle: 'h12' });
+          for (const h of [1, 13]) for (const p of f.formatToParts(new Date(2000, 0, 1, h))) {
+            const m = p.type === 'dayPeriod' && p.value.replace(/\s+/g, ' ').trim();
+            if (m) marks.add(m);
+          }
+        } catch {}
+      }
+      dayMarks = [...marks].map(m => {
+        if (!/[A-Za-z]/.test(m) && [...m].length > 1) return m;
+        const esc = m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`(?<!\\p{L})${esc}(?!\\p{L})`, 'u');
+      });
     }
-    return [...marks].map(m => /^[A-Za-z. ]+$/.test(m) ? new RegExp(`(^|[^A-Za-z])${m.replace(/\./g, '\\.')}(?![A-Za-z])`) : m);
-  })();
-  const snoozeH12 = time => { const t = time.replace(/\s+/g, ' '); return DAY_MARKS.some(m => typeof m === 'string' ? t.includes(m) : m.test(t)); };
+    const t = time.replace(/\s+/g, ' ');
+    return dayMarks.some(m => typeof m === 'string' ? t.includes(m) : m.test(t));
+  };
   // A label's time, from a date's own wall clock (Outlook's dates give it in their own zone),
   // on Outlook's clock. A week out it carries the date too, so "This weekend" on a Saturday
   // does not read as today.
@@ -3685,15 +3695,16 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // takes. Its module also holds copies of it bound to a zone, which give "now" in UTC or
   // in the zone set in Outlook; owaZone() reads that zone from them. Both are found by the
   // module's error text and the builder's own source, since the bundle's names change with
-  // every Outlook build. Looked for at most every 30 s, three times in all: an Outlook they
-  // are not in keeps its own menus without being searched again.
+  // every Outlook build. Looked for at most every 30 s; Outlook's modules are searched three
+  // times in all, so an Outlook they are not in keeps its own menus without being searched
+  // again. Tries that cannot reach the loader yet do not count.
   let owaDateFn = null, owaNowFn = null, owaDateLooked = 0, owaDateTries = 0;
   function owaDate() {
     if (owaDateFn || owaDateTries >= 3 || Date.now() - owaDateLooked < 30000) return owaDateFn;
     owaDateLooked = Date.now();
-    owaDateTries++;
     const req = owaModules();
     if (!req || !req.m) return null;
+    owaDateTries++;
     const text = f => { try { return Function.prototype.toString.call(f); } catch { return ''; } };
     for (const id of Object.keys(req.m)) {
       if (!text(req.m[id]).includes('Invalid owaDate: ')) continue;
@@ -3804,7 +3815,11 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     if (!now || !name || !time || dates.some(d => !d)) return unplaceSnooze(menu);
     const h12 = snoozeH12(time);
     const whens = SNOOZE_CHOICES.map((c, i) => snoozeWhen(dates[i], h12, snoozeDays(c, now.getDay()) >= 7));
-    const hide = () => { for (const p of presets) if (!p.hasAttribute('data-olkt-snz-hide')) p.setAttribute('data-olkt-snz-hide', ''); };
+    // Outlook's items that are no longer presets here (the menu changed while open) show again.
+    const hide = () => {
+      for (const n of menu.querySelectorAll('[data-olkt-snz-hide]')) if (!presets.includes(n)) n.removeAttribute('data-olkt-snz-hide');
+      for (const p of presets) if (!p.hasAttribute('data-olkt-snz-hide')) p.setAttribute('data-olkt-snz-hide', '');
+    };
     const key = `${dates.join()} ${whens.join()}`;
     const placed = menu.querySelectorAll('.olkt-snooze');
     const inPlace = placed.length === SNOOZE_CHOICES.length
@@ -3861,8 +3876,9 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     const tpl = menu.querySelector('[data-unique-id="Ribbon-629"]');
     const presets = RIBBON_PRESETS.map(id => menu.querySelector(`[data-unique-id="${id}"]`)).filter(Boolean);
     const ctx = globalThis.__satchelGlobalContext;
+    if (!tpl || !listedRow() || !ctx || typeof ctx.dispatchWithMiddleware !== 'function') return unplaceSnooze(menu);
     const tz = owaZone();
-    if (!tpl || !tz || !listedRow() || !ctx || typeof ctx.dispatchWithMiddleware !== 'function') return unplaceSnooze(menu);
+    if (!tz) return unplaceSnooze(menu);
     const name = tpl.getAttribute('name') || '';
     const label = tpl.getAttribute('aria-label') || '';
     const time = label.startsWith(name + ', ') ? label.slice(name.length + 2) : '';

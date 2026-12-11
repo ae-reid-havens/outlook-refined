@@ -59,7 +59,9 @@ bar](docs/reading-pane.png)
 
 **Snooze.** Outlook's snooze menus, in a message's right-click menu and on the ribbon, offer
 Later today, Tomorrow AM (9 AM), Tomorrow PM (1 PM), This weekend (Saturday 9 AM), Next Monday
-and Next Tuesday (9 AM), and Choose a date. Each choice is handed to Outlook's own snooze code
+and Next Tuesday (9 AM), and Choose a date. Later today shows while Outlook offers it, times
+follow Outlook's 12 or 24-hour clock, and a choice a week out shows its date (This weekend on a
+Saturday is the next one). Each choice is handed to Outlook's own snooze code
 inside the page, so the message is snoozed exactly as Outlook's own presets do it, and the mod
 sends nothing itself.
 

@@ -3632,17 +3632,16 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   ];
   // Days from today: one for tomorrow, else to the next given weekday after today.
   const snoozeDays = (c, dow) => c.day === undefined ? 1 : (c.day - dow + 7) % 7 || 7;
+  // A label's time, from a date's own wall clock (Outlook's dates give it in their own zone).
   const SNOOZE_WHEN = new Intl.DateTimeFormat([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-  const snoozeWhen = c => {
-    const n = new Date();
-    return SNOOZE_WHEN.format(new Date(n.getFullYear(), n.getMonth(), n.getDate() + snoozeDays(c, n.getDay()), c.hour));
-  };
+  const snoozeWhen = d => SNOOZE_WHEN.format(new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()));
+  // The calendar day an Outlook date falls on in its own zone: its text starts with it.
+  const owaDay = d => String(d).slice(0, 10);
   // Outlook's module loader, reached by handing it an empty chunk. Without it (an Outlook
   // built some other way) Outlook's own menus are left as they are.
-  let owaRequire;
+  let owaRequire = null;
   const owaModules = () => {
-    if (owaRequire === undefined) {
-      owaRequire = null;
+    if (!owaRequire) {
       try {
         const q = window.rspackChunkOwa;
         if (q && typeof q.push === 'function') q.push([[Symbol('olkt')], {}, r => { owaRequire = r; }]);
@@ -3651,10 +3650,12 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     return owaRequire;
   };
   // Outlook's own date builder, owaDate(timeZone, year, month, day, hours, minutes): a date
-  // in Outlook's time zone carrying that zone's offset on that day, which is what its
-  // snooze action takes. Found by its module's error text and its own source, since the
-  // bundle's names change with every Outlook build; looked for again at most every 30 s.
-  let owaDateFn = null, owaDateLooked = 0;
+  // in that zone carrying the zone's offset on that day, which is what its snooze action
+  // takes. Its module also holds copies of it bound to a zone, which give "now" in UTC or
+  // in the zone set in Outlook; owaZone() reads that zone from them. Both are found by the
+  // module's error text and the builder's own source, since the bundle's names change with
+  // every Outlook build; looked for again at most every 30 s.
+  let owaDateFn = null, owaNowFn = null, owaDateLooked = 0;
   function owaDate() {
     if (owaDateFn || Date.now() - owaDateLooked < 30000) return owaDateFn;
     owaDateLooked = Date.now();
@@ -3665,21 +3666,35 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       if (!text(req.m[id]).includes('Invalid owaDate: ')) continue;
       let ex;
       try { ex = req(id); } catch { continue; }
-      for (const k of Object.keys(ex)) {
-        let f;
-        try { f = ex[k]; } catch { continue; }
-        if (typeof f !== 'function' || f.length !== 1) continue;
-        const t = text(f);
-        if (t.includes('assumeOffset') && t.includes('"UTC"')) return (owaDateFn = f);
+      const fns = [];
+      for (const k of Object.keys(ex)) { try { if (typeof ex[k] === 'function') fns.push(ex[k]); } catch {} }
+      const make = fns.find(f => f.length === 1 && text(f).includes('assumeOffset') && text(f).includes('"UTC"'));
+      if (!make) continue;
+      let utc = null;
+      for (const f of fns) {
+        if (f.length || f.name !== 'bound ' + make.name) continue;
+        let d;
+        try { d = f(); } catch { continue; }
+        if (!(d instanceof Date) || typeof d.tz !== 'string') continue;
+        if (d.tz !== 'UTC') { owaNowFn = f; break; }
+        utc = utc || f;
       }
+      owaNowFn = owaNowFn || utc;
+      return (owaDateFn = make);
     }
     return null;
   }
+  const owaZone = () => {
+    if (!owaDate() || !owaNowFn) return null;
+    try { const d = owaNowFn(); return (d && typeof d.tz === 'string' && d.tz) || null; } catch { return null; }
+  };
   const snoozeDate = (c, tz) => {
     const make = owaDate();
     if (!make || !tz) return null;
-    const now = make(tz);
-    return make(tz, now.getFullYear(), now.getMonth(), now.getDate() + snoozeDays(c, now.getDay()), c.hour, 0);
+    try {
+      const now = make(tz);
+      return make(tz, now.getFullYear(), now.getMonth(), now.getDate() + snoozeDays(c, now.getDay()), c.hour, 0) || null;
+    } catch { return null; }
   };
   // The right-click flyout's own component holds Outlook's presets ({ name, secondaryText,
   // date }, "Later today" first) and the function its items call with a date.
@@ -3704,72 +3719,88 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   }
   // The ribbon's preset items run Outlook's snooze action with a time of their own, so a
   // choice there runs the hidden "Tomorrow" item and swaps our time into that one action on
-  // its way through Outlook's dispatcher. The swap lets go after one action or 5 s.
-  function armSnooze(c) {
+  // its way through Outlook's dispatcher: only an action for tomorrow, the day that item
+  // carries. One swap is armed at a time; it lets go after that action or 3 s.
+  let snoozeArm = null;
+  function disarmSnooze() {
+    const s = snoozeArm;
+    if (!s) return;
+    snoozeArm = null;
+    clearTimeout(s.timer);
+    if (s.ctx.dispatchWithMiddleware === s.ours) s.ctx.dispatchWithMiddleware = s.orig;
+  }
+  function armSnooze(when, day) {
+    disarmSnooze();
     const ctx = globalThis.__satchelGlobalContext;
-    const prev = ctx && ctx.dispatchWithMiddleware;
-    if (typeof prev !== 'function' || !owaDate()) return false;
-    let timer = 0;
-    const release = () => { clearTimeout(timer); if (ctx.dispatchWithMiddleware === ours) ctx.dispatchWithMiddleware = prev; };
+    const orig = ctx && ctx.dispatchWithMiddleware;
+    if (typeof orig !== 'function') return false;
     const ours = function (a) {
-      if (a && a.type === 'SCHEDULE_ROWS') {
-        release();
-        const t = a.scheduleReturnTime;
-        const when = t && snoozeDate(c, t.tz);
-        if (when) a.scheduleReturnTime = when;
+      if (a && a.type === 'SCHEDULE_ROWS' && snoozeArm && snoozeArm.ours === ours && a.scheduleReturnTime && owaDay(a.scheduleReturnTime) === day) {
+        disarmSnooze();
+        a.scheduleReturnTime = when;
       }
-      return prev.apply(this, arguments);
+      return orig.apply(this, arguments);
     };
-    timer = setTimeout(release, 5000);
+    snoozeArm = { ctx, orig, ours, timer: setTimeout(disarmSnooze, 3000) };
     ctx.dispatchWithMiddleware = ours;
     return true;
   }
-  // The leaf element showing `from`, given `to` instead.
+  // The leaf element showing `from`, given `to` instead; false if there is none.
   const setLeaf = (root, from, to) => {
-    for (const el of root.querySelectorAll('*')) if (!el.children.length && el.textContent === from) { el.textContent = to; return; }
+    if (!from) return false;
+    for (const el of root.querySelectorAll('*')) if (!el.children.length && el.textContent === from) { el.textContent = to; return true; }
+    return false;
   };
-  const snoozeDay = new WeakMap();
+  const unplaceSnooze = menu => {
+    menu.querySelectorAll('.olkt-snooze').forEach(n => n.remove());
+    menu.querySelectorAll('[data-olkt-snz-hide]').forEach(n => n.removeAttribute('data-olkt-snz-hide'));
+  };
+  const snoozeKey = new WeakMap();
   // Hides Outlook's presets after "Later today" and puts ours after it, copied from one of
   // Outlook's own items so they look and move like them. `tpl` is that item (or its list
-  // entry), showing `name` and `time`; `pick` runs a choice.
-  function placeSnooze(menu, keep, presets, tpl, name, time, pick) {
-    for (const p of presets) if (!p.hasAttribute('data-olkt-snz-hide')) p.setAttribute('data-olkt-snz-hide', '');
-    const day = new Date().toDateString();
+  // entry), showing `name` and `time`; labels give the times in zone `tz`; `pick` runs a
+  // choice. If anything is missing, the menu is left as Outlook has it.
+  function placeSnooze(menu, keep, presets, tpl, name, time, tz, pick) {
+    const dates = SNOOZE_CHOICES.map(c => snoozeDate(c, tz));
+    if (!name || !time || dates.some(d => !d)) return unplaceSnooze(menu);
+    const hide = () => { for (const p of presets) if (!p.hasAttribute('data-olkt-snz-hide')) p.setAttribute('data-olkt-snz-hide', ''); };
+    const key = dates.join();
     const placed = menu.querySelectorAll('.olkt-snooze');
-    if (placed.length === SNOOZE_CHOICES.length && keep.nextElementSibling === placed[0] && snoozeDay.get(menu) === day) return;
-    placed.forEach(n => n.remove());
-    snoozeDay.set(menu, day);
-    let after = keep;
-    for (const c of SNOOZE_CHOICES) {
+    if (placed.length === SNOOZE_CHOICES.length && keep.nextElementSibling === placed[0] && snoozeKey.get(menu) === key) return hide();
+    const nodes = [];
+    for (const [i, c] of SNOOZE_CHOICES.entries()) {
       const node = tpl.cloneNode(true);
       node.removeAttribute('data-olkt-snz-hide');
-      node.classList.add('olkt-snooze');
       const item = node.matches('[role="menuitem"]') ? node : node.querySelector('[role="menuitem"]');
-      if (!item) return;
+      const when = snoozeWhen(dates[i]);
+      if (!item || !setLeaf(node, name, c.label) || !setLeaf(node, time, when)) return unplaceSnooze(menu);
+      node.classList.add('olkt-snooze');
       for (const a of ['id', 'data-unique-id', 'name', 'aria-describedby', 'data-ktp-target', 'data-ktp-execute-target', 'aria-posinset', 'aria-setsize']) item.removeAttribute(a);
-      const when = snoozeWhen(c);
       item.setAttribute('aria-label', `${c.label}, ${when}`);
-      setLeaf(node, name, c.label);
-      setLeaf(node, time, when);
       const run = ev => { ev.preventDefault(); ev.stopPropagation(); pick(c, ev); };
       item.addEventListener('click', run);
       item.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') run(ev); });
-      after.after(node);
-      after = node;
+      nodes.push(node);
     }
+    placed.forEach(n => n.remove());
+    hide();
+    keep.after(...nodes);
+    snoozeKey.set(menu, key);
   }
   function snoozeFlyout(menu) {
     const p = snoozeListProps(menu);
     if (!p || p.dates.length < 2 || !owaDate()) return;
     const items = [...menu.querySelectorAll('[role="menuitem"]:not(.olkt-snooze)')];
-    if (items.length < p.dates.length) return;
+    // Outlook's items follow its presets, in order; anything else is left alone.
+    const shows = (it, d) => !!d && typeof d.name === 'string' && (it.getAttribute('aria-label') || it.textContent || '').startsWith(d.name);
+    if (items.length < p.dates.length || !p.dates.every((d, i) => shows(items[i], d))) return unplaceSnooze(menu);
+    const zone = () => { const q = snoozeListProps(menu) || p; const d = q.dates[0] && q.dates[0].date; return (d && d.tz) || owaZone(); };
     const sample = p.dates[1];
-    placeSnooze(menu, items[0], items.slice(1, p.dates.length), items[1], sample.name, sample.secondaryText, (c, ev) => {
-      const q = snoozeListProps(menu) || p;
-      const first = q.dates[0] && q.dates[0].date;
-      const when = snoozeDate(c, first && first.tz);
+    placeSnooze(menu, items[0], items.slice(1, p.dates.length), items[1], sample.name, sample.secondaryText, zone(), (c, ev) => {
+      const when = snoozeDate(c, zone());
       if (!when) return;
-      q.onScheduleItemClicked(when, false);
+      disarmSnooze();
+      (snoozeListProps(menu) || p).onScheduleItemClicked(when, false);
       closeSnoozeMenu(menu, ev);
     });
   }
@@ -3777,25 +3808,23 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // hidden, between uses. A message open on its own snoozes another way, so there it is
   // left as Outlook has it.
   const RIBBON_PRESETS = ['Ribbon-628', 'Ribbon-629', 'Ribbon-630', 'Ribbon-631'];
+  const listedRow = () => { const row = document.querySelector('[role="option"][aria-selected="true"]'); return !!(row && row.checkVisibility()); };
   function snoozeRibbon(menu) {
     const keep = menu.querySelector('[data-unique-id="Ribbon-627"]');
+    const tpl = menu.querySelector('[data-unique-id="Ribbon-629"]');
     const presets = RIBBON_PRESETS.map(id => menu.querySelector(`[data-unique-id="${id}"]`)).filter(Boolean);
-    const row = document.querySelector('[role="option"][aria-selected="true"]');
-    const listed = !!(row && row.checkVisibility());
     const ctx = globalThis.__satchelGlobalContext;
-    if (!keep || !presets.length || !listed || !ctx || typeof ctx.dispatchWithMiddleware !== 'function' || !owaDate()) {
-      menu.querySelectorAll('.olkt-snooze').forEach(n => n.remove());
-      menu.querySelectorAll('[data-olkt-snz-hide]').forEach(n => n.removeAttribute('data-olkt-snz-hide'));
-      return;
-    }
-    const tpl = presets.find(b => b.dataset.uniqueId === 'Ribbon-629') || presets[0];
+    const tz = owaZone();
+    if (!keep || !tpl || !tz || !listedRow() || !ctx || typeof ctx.dispatchWithMiddleware !== 'function') return unplaceSnooze(menu);
     const name = tpl.getAttribute('name') || '';
     const label = tpl.getAttribute('aria-label') || '';
     const time = label.startsWith(name + ', ') ? label.slice(name.length + 2) : '';
     const li = b => b.closest('li') || b;
-    placeSnooze(menu, li(keep), presets.map(li), li(tpl), name, time, c => {
-      const target = menu.querySelector('[data-unique-id="Ribbon-629"]') || menu.querySelector(RIBBON_PRESETS.map(id => `[data-unique-id="${id}"]`).join(','));
-      if (target && armSnooze(c)) target.click();
+    placeSnooze(menu, li(keep), presets.map(li), li(tpl), name, time, tz, c => {
+      const target = menu.querySelector('[data-unique-id="Ribbon-629"]');
+      const zone = owaZone();
+      const when = snoozeDate(c, zone), tomorrow = snoozeDate({ hour: 9 }, zone);
+      if (target && when && tomorrow && listedRow() && armSnooze(when, owaDay(tomorrow))) target.click();
     });
   }
   function ensureSnooze() {
@@ -3941,6 +3970,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       if (boundList) unbindList(boundList);
       if (acctListBound) acctListBound.removeEventListener('pointerdown', onAcctPress, true);
       clearInterval(agendaTimer);
+      disarmSnooze();
       document.querySelectorAll(`${PANE} [role="tree"]`).forEach(n => {
         n.classList.remove('olkt-tree');
         n.style.paddingBottom = ''; n.style.scrollPaddingBottom = ''; n.style.removeProperty('--olkt-cover');

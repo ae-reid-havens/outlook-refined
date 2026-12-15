@@ -1,8 +1,8 @@
 // ==WindhawkMod==
 // @id              outlook-refined
 // @name            Outlook Refined
-// @description     Restyles new Outlook: favorites groups, per-account compose buttons, folder colors, a resizable folder pane, an agenda with a month grid, the Other inbox under Focused, a tidier calendar and reading pane, snooze choices, and a print layout
-// @version         0.9.2
+// @description     Restyles new Outlook: favorites groups, per-account compose buttons, folder colors, a resizable folder pane, an agenda with a month grid, the Other inbox under Focused, a tidier calendar and reading pane, snooze choices, switching a draft's From account in place, and a print layout
+// @version         0.10.0
 // @author          Analytic Endeavors
 // @homepage        https://analyticendeavors.com/
 // @github          https://github.com/ae-reid-havens
@@ -77,6 +77,16 @@ Choose a date. Later today shows while Outlook offers it, times follow Outlook's
 handed to Outlook's own snooze code inside the page,
 so the message is snoozed exactly as Outlook's own presets do it; the mod sends
 nothing itself. A message open in a window of its own keeps Outlook's presets.
+
+**From, another account:** picking an address from another account in a
+draft's From menu moves the draft to that account in the same window instead
+of opening a blank message: recipients, subject and text stay, the new
+account's signature goes in, and a reply keeps its thread. It is Outlook's own
+built-in switch, which ships turned off; the mod turns it on for that one
+choice. The old draft goes to Deleted Items once the new one is saved. Where an
+organization does not allow items to move between accounts, Outlook opens a
+new message as before, with the recipients, subject and written text carried
+in.
 
 **Print:** printing a message prints the message, not the whole window: the
 panes, ribbon and buttons go, panes that scroll are released so nothing is cut
@@ -176,6 +186,9 @@ in English.
 - snoozeChoices: true
   $name: Snooze choices
   $description: Outlook's snooze menus offer Later today, Tomorrow AM (9 AM), Tomorrow PM (1 PM), This weekend (Saturday 9 AM), Next Monday and Next Tuesday (9 AM), and Choose a date
+- fromSwitch: true
+  $name: Switch From in place
+  $description: Picking another account in a draft's From menu moves the draft to that account in the same window instead of opening a blank message. Where an organization does not allow items to move between accounts, the new message Outlook opens gets the recipients, subject and text written so far
 - printCompactHeader: true
   $name: Print, compact header
   $description: Drops the avatar and action buttons and tightens the sender block, so more of the message fits the first page
@@ -415,6 +428,7 @@ void BuildScript() {
     AddString(json, L"readingWidth");
     AddBool(json, L"hideRibbonGroupLabels");
     AddBool(json, L"snoozeChoices");
+    AddBool(json, L"fromSwitch");
     AddBool(json, L"printCompactHeader");
     AddString(json, L"printFit");
     AddBool(json, L"printKeepChartsWhole");

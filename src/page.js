@@ -3737,15 +3737,19 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     if (!api) return;
     let on;
     try { on = api.read().featureFlags.get(FORM_REUSE) === true; } catch { return; }
-    watchFrom(p.composeViewState, api);
+    // A popped-out draft runs on the main window's dispatcher, so the main window's copy of
+    // the mod watches it: the watch, its timer and the cleanup then outlive this window.
+    const host = owaHost();
+    const hostWatch = host && host !== window && host.__olkt && host.__olkt.watchFrom;
+    (typeof hostWatch === 'function' ? hostWatch : watchFrom)(p.composeViewState, api.line);
     if (on) return;
-    try { api.set(FORM_REUSE, true); } catch { return; }
     clearTimeout(fromRestore);
     fromRestore = setTimeout(() => { try { api.set(FORM_REUSE, false); } catch {} }, 0);
+    try { api.set(FORM_REUSE, true); } catch {}
   }
   // Outlook's actions for that one draft, read on their way through its dispatcher until the
   // switch finishes or 60 s pass. Only one draft is watched at a time.
-  let fromWatch = null;
+  let fromWatch = null, fromSeq = 0;
   function unwatchFrom() {
     const w = fromWatch;
     if (!w) return;
@@ -3753,13 +3757,13 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     clearTimeout(w.timer);
     if (w.ctx.dispatchWithMiddleware === w.ours) w.ctx.dispatchWithMiddleware = w.orig;
   }
-  function watchFrom(vs, api) {
+  function watchFrom(vs, line) {
     unwatchFrom();
     const host = owaHost();
     const ctx = host && host.__satchelGlobalContext;
     const orig = ctx && ctx.dispatchWithMiddleware;
     if (typeof orig !== 'function') return;
-    const w = { ctx, orig, vs, line: api.line, timer: setTimeout(unwatchFrom, 60000) };
+    const w = { ctx, orig, vs, line, seq: ++fromSeq, timer: setTimeout(unwatchFrom, 60000) };
     w.ours = function (a) {
       if (fromWatch === w && a) { try { onFromAction(w, a); } catch {} }
       return orig.apply(this, arguments);
@@ -3797,25 +3801,39 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   };
   const itemIds = id => [{ __type: 'ItemId:#Exchange', Id: id }];
   const trash = id => ({ __type: 'DeleteItemRequest:#Exchange', ItemIds: itemIds(id), DeleteType: 'MoveToDeletedItems', SendMeetingCancellations: 'SendToNone', AffectedTaskOccurrences: 'AllOccurrences', SuppressReadReceipts: true });
+  // Whether item `id` sits in that account's own Drafts folder.
+  async function inDrafts(acct, id, via) {
+    try {
+      const [item, box] = await Promise.all([
+        owa(acct, 'GetItem', { __type: 'GetItemRequest:#Exchange', ItemShape: { __type: 'ItemResponseShape:#Exchange', BaseShape: 'IdOnly', AdditionalProperties: [{ __type: 'PropertyUri:#Exchange', FieldURI: 'ParentFolderId' }] }, ItemIds: itemIds(id) }, false, via),
+        owa(acct, 'GetFolder', { __type: 'GetFolderRequest:#Exchange', FolderShape: { __type: 'FolderResponseShape:#Exchange', BaseShape: 'IdOnly' }, FolderIds: [{ __type: 'DistinguishedFolderId:#Exchange', Id: 'drafts' }] }, false, via),
+      ]);
+      const it = item.ResponseMessages.Items[0].Items[0], f = box.ResponseMessages.Items[0].Folders[0];
+      return !!(it.ParentFolderId && f.FolderId && it.ParentFolderId.Id === f.FolderId.Id);
+    } catch { return false; }
+  }
   // After an in-place switch: the old draft, and a reply's copy of the original, go to
-  // Deleted Items once the new draft is found in the new mailbox. Nothing is touched for
-  // a mailbox that is not one of the signed-in accounts' own.
+  // Deleted Items once the new draft is found in the new mailbox, each only if it sits in
+  // its account's Drafts. Nothing is touched for a mailbox that is not one of the signed-in
+  // accounts' own, and it all stops if the mod is reloaded or another switch starts.
   async function tidyFrom(w) {
-    const vs = w.vs, via = hostSession();
+    const vs = w.vs, via = hostSession(), box = vs.mailboxInfo;
     if (!w.src && !w.ref) return;
-    if (sameAccount(vs.mailboxInfo, w.srcBox)) return;
-    const from = fromAccount(w.srcBox), to = fromAccount(vs.mailboxInfo);
+    if (sameAccount(box, w.srcBox)) return;
+    const from = fromAccount(w.srcBox), to = fromAccount(box);
     if (!from || !to) return;
+    const live = () => current() && cfg.fromSwitch && w.seq === fromSeq && sameAccount(vs.mailboxInfo, box);
     let saved = false;
     for (let i = 0; i < 20 && !saved; i++) {
       await sleep(1000);
+      if (!live()) return;
       const id = vs.itemId && vs.itemId.Id;
       if (!id || id === w.src) continue;
       try { await owa(to, 'GetItem', { __type: 'GetItemRequest:#Exchange', ItemShape: { __type: 'ItemResponseShape:#Exchange', BaseShape: 'IdOnly' }, ItemIds: itemIds(id) }, false, via); saved = true; } catch {}
     }
     if (!saved) return;
-    if (w.src) { try { await owa(from, 'DeleteItem', trash(w.src), false, via); } catch {} }
-    if (w.ref && (vs.operation === 1 || vs.operation === 2)) { try { await owa(to, 'DeleteItem', trash(w.ref), false, via); } catch {} }
+    if (w.src && live() && await inDrafts(from, w.src, via) && live()) { try { await owa(from, 'DeleteItem', trash(w.src), false, via); } catch {} }
+    if (w.ref && (vs.operation === 1 || vs.operation === 2) && live() && await inDrafts(to, w.ref, via) && live()) { try { await owa(to, 'DeleteItem', trash(w.ref), false, via); } catch {} }
   }
   // The new message Outlook opens gets the draft's recipients, subject, importance and the
   // text written so far; the quoted original and the old signature stay behind, and the new
@@ -3835,15 +3853,28 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     if (!n.subject && old.subject) n.subject = old.subject;
     if (old.importance) n.importance = old.importance;
     const text = writtenPart(old.content, old.bodyType);
-    if (text) n.content = text;
+    if (text) n.content = asBodyType(text, old.bodyType, n.bodyType);
     const base = n.toRecipientWell;
     if (!base || typeof line !== 'function') return;
     const rows = well => (well && well.recipients ? Array.prototype.map.call(well.recipients, r => JSON.parse(JSON.stringify(r))) : []);
-    const make = list => line(n.mailboxInfo, base.findPeopleFeedbackManager, base.searchScenario, base.postMessageToHostOnComposeDirty, undefined, list);
+    const make = list => {
+      const w = line(n.mailboxInfo, base.findPeopleFeedbackManager, base.searchScenario, base.postMessageToHostOnComposeDirty, undefined, list);
+      return w && typeof w === 'object' && w.recipients && w.recipients.length === list.length ? w : null;
+    };
     const to = rows(old.toRecipientWell), cc = rows(old.ccRecipientWell), bcc = rows(old.bccRecipientWell);
-    if (to.length) n.toRecipientWell = make(to);
-    if (cc.length) { n.ccRecipientWell = make(cc); n.isCcShown = true; }
-    if (bcc.length) { n.bccRecipientWell = make(bcc); n.isBccShown = true; }
+    let made;
+    if (to.length && (made = make(to))) n.toRecipientWell = made;
+    if (cc.length && (made = make(cc))) { n.ccRecipientWell = made; n.isCcShown = true; }
+    if (bcc.length && (made = make(bcc))) { n.bccRecipientWell = made; n.isBccShown = true; }
+  }
+  // Text written in one body format, for a message in the other: plain text becomes escaped
+  // lines, HTML becomes its text. Unchanged when the formats match or one is unknown.
+  function asBodyType(text, fromType, toType) {
+    const a = lower(fromType), b = lower(toType);
+    if (!a || !b || a === b) return text;
+    if (a === 'text') return '<div>' + text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>') + '</div>';
+    const html = text.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p|li|tr|h[1-6])>/gi, '$&\n');
+    return (new DOMParser().parseFromString(html, 'text/html').body.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
   }
   // The body up to Outlook's reply marker, without the signature block.
   function writtenPart(content, type) {
@@ -3858,8 +3889,9 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     }
     const sig = s.indexOf('id="Signature"');
     if (sig >= 0) {
+      // Where its end can't be found the signature stays, so nothing written after it is lost.
       const start = s.lastIndexOf('<', sig), end = closingEnd(s, start);
-      s = s.slice(0, start) + (end > 0 ? s.slice(end) : '');
+      if (end > 0) s = s.slice(0, start) + s.slice(end);
     }
     return s.trim();
   }
@@ -3989,6 +4021,8 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   }
 
   window.__olkt = {
+    // A popped-out window's copy hands its From watch to this one (see onFromPick).
+    watchFrom(vs, line) { if (current() && cfg.fromSwitch) watchFrom(vs, line); },
     // `full` is passed by the mod when it is being disabled or unloaded: on top of the
     // handover cleanup it puts fetch and XHR back, so nothing of ours is left running in
     // a window that stays open. A newer install calls it without `full` and re-wraps.

@@ -3852,8 +3852,11 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   function fillCompose(n, old, line) {
     if (!n.subject && old.subject) n.subject = old.subject;
     if (old.importance) n.importance = old.importance;
+    try { carryRecipients(n, old, line); } catch {}
     const text = writtenPart(old.content, old.bodyType);
     if (text) n.content = asBodyType(text, old.bodyType, n.bodyType);
+  }
+  function carryRecipients(n, old, line) {
     const base = n.toRecipientWell;
     if (!base || typeof line !== 'function') return;
     const rows = well => (well && well.recipients ? Array.prototype.map.call(well.recipients, r => JSON.parse(JSON.stringify(r))) : []);
@@ -3868,13 +3871,23 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     if (bcc.length && (made = make(bcc))) { n.bccRecipientWell = made; n.isBccShown = true; }
   }
   // Text written in one body format, for a message in the other: plain text becomes escaped
-  // lines, HTML becomes its text. Unchanged when the formats match or one is unknown.
+  // lines, HTML becomes its text (no DOMParser: Outlook enforces Trusted Types). Unchanged
+  // when the formats match or one is unknown.
   function asBodyType(text, fromType, toType) {
     const a = lower(fromType), b = lower(toType);
     if (!a || !b || a === b) return text;
     if (a === 'text') return '<div>' + text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>') + '</div>';
-    const html = text.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p|li|tr|h[1-6])>/gi, '$&\n');
-    return (new DOMParser().parseFromString(html, 'text/html').body.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+    const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+    return text
+      .replace(/<(style|script|head)\b[^]*?<\/\1\s*>/gi, '')
+      .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p|li|tr|h[1-6])\s*>/gi, '\n')
+      .replace(/<!--[^]*?-->|<[^>]*>/g, '')
+      .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+        if (e[0] !== '#') return named[e.toLowerCase()] ?? m;
+        const c = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+        return c > 0 && c <= 0x10FFFF ? String.fromCodePoint(c) : m;
+      })
+      .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   }
   // The body up to Outlook's reply marker, without the signature block.
   function writtenPart(content, type) {

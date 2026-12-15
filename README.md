@@ -70,7 +70,8 @@ moves the draft to that account in the same window, instead of opening a blank m
 recipients, subject and text stay; the new account's signature goes in; a reply or forward
 keeps its thread. This uses Outlook's own built-in switch, which Microsoft ships turned off, and
 the mod turns it on only for that one choice. The old draft in the first account goes to Deleted
-Items once the new draft is saved. If your organization doesn't allow items to move between
+Items once the new draft is saved, and so does the copy of the original that Outlook puts in the
+new account's Drafts for a reply; each is moved only after checking it sits in Drafts. If your organization doesn't allow items to move between
 accounts, Outlook opens a new message as before, and the recipients, subject and the text you
 wrote are carried into it (not the quoted original or attachments; the old draft stays put).
 
@@ -140,7 +141,7 @@ folder holding the installer, the mod, your settings and a note with the one com
 | Reading pane, body width | 90ch | A CSS width, or empty for Outlook's own |
 | Ribbon, hide group names | on | |
 | Snooze choices | on | Later today, Tomorrow AM and PM, This weekend, Next Monday and Tuesday |
-| Switch From in place | on | Another account in a draft's From menu keeps the same window |
+| Switch From in place | on | Another account in a draft's From menu keeps the same window; the old draft goes to Deleted Items |
 | Print, compact header | on | Drops the avatar and action buttons |
 | Print, fit to the page width | only when too wide | Never, only when too wide, or always |
 | Print, keep pictures and tables whole | on | |
@@ -169,8 +170,9 @@ The mod runs only inside Outlook's own pages: the script checks the host first a
 once anywhere else, so an add-in dialog on a third-party site is left untouched. It opens no
 ports, collects nothing, and brings nothing of its own down from the network: every asset it
 draws with is in the mod file. It reads your account addresses from Outlook's own storage, to
-label the folder tree, and with the agenda, month grid or Other card on it calls Outlook's mail
-service as described below. With those three off it makes no request at all.
+label the folder tree. It calls Outlook's mail service when the agenda, month grid or Other card
+is on, and after each From switch, as described below. With those three and Switch From in place
+off it makes no request at all.
 
 The agenda, the month grid and the Other inbox card need your calendar and your inbox, and they
 get them from Outlook's own mail service, the same one the window beside them is already using.
@@ -179,9 +181,16 @@ mailbox, in the page's memory, and reuses it to ask the same service for the nex
 events or the newest Other conversations. Nothing is stored, written to disk, logged or sent
 anywhere Outlook was not already talking to, no credentials are read or copied, and the headers
 are not reachable from the page: the code that holds them exposes only a method that sends a
-request. All three are off until you turn them on, and with all three off the mod makes no
-request at all. While they are on, the agenda and month grid refresh every five minutes and the
-Other card every two.
+request. All three are off until you turn them on. While they are on, the agenda and month grid
+refresh every five minutes and the Other card every two.
+
+Switch From in place is on by default, and it is the one feature that changes what is in your
+mailbox. After you pick another account in a draft's From menu, it uses the same service to find
+the new draft (up to 20 checks, one a second), checks that the old draft and, for a reply,
+Outlook's copy of the original in the new account each sit in that account's Drafts folder, and
+moves those up to two items to Deleted Items, where they can be recovered. Turn off Switch From in
+place and the mod makes none of these calls; with it and the three above off, the mod makes no
+request at all.
 
 ## Known limits
 
@@ -201,8 +210,8 @@ None of these break anything, but each one looks like a bug if it arrives unanno
   its English name; and the agenda hides only the English "Microsoft Teams meeting" location.
   The mod's own menus and labels are in English.
 - The snooze choices appear in the right-click Snooze menu and in the ribbon's Snooze menu while
-  it acts on the message list. A message open in a window or tab of its own keeps Outlook's own
-  presets, and so do both menus if an Outlook update moves the code the choices rely on.
+  it acts on the message list. A message open in a window or tab of its own may keep Outlook's
+  own presets, and both menus do if an Outlook update moves the code the choices rely on.
 - Switching From in place works between the accounts signed in to Outlook. A draft that started
   in a shared mailbox moves too, but its old copy stays in that mailbox's Drafts. A forward keeps
   Outlook's copy of the original in the new account's Drafts until it is sent, since Outlook may

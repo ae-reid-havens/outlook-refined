@@ -65,6 +65,15 @@ Saturday is the next one). Each choice is handed to Outlook's own snooze code
 inside the page, so the message is snoozed exactly as Outlook's own presets do it, and the mod
 sends nothing itself.
 
+**From, another account.** Picking an address from another account in a draft's From menu
+moves the draft to that account in the same window, instead of opening a blank message. The
+recipients, subject and text stay; the new account's signature goes in; a reply or forward
+keeps its thread. This uses Outlook's own built-in switch, which Microsoft ships turned off, and
+the mod turns it on only for that one choice. The old draft in the first account goes to Deleted
+Items once the new draft is saved. If your organization doesn't allow items to move between
+accounts, Outlook opens a new message as before, and the recipients, subject and the text you
+wrote are carried into it (not the quoted original or attachments; the old draft stays put).
+
 **Print.** Printing a message prints the message: the folder pane, message list, ribbon and
 buttons go, panes that scroll are released so nothing is cut off at the visible edge, text is
 black on white even when Outlook is in dark mode, quoted replies can be lightened or dropped,
@@ -131,6 +140,7 @@ folder holding the installer, the mod, your settings and a note with the one com
 | Reading pane, body width | 90ch | A CSS width, or empty for Outlook's own |
 | Ribbon, hide group names | on | |
 | Snooze choices | on | Later today, Tomorrow AM and PM, This weekend, Next Monday and Tuesday |
+| Switch From in place | on | Another account in a draft's From menu keeps the same window |
 | Print, compact header | on | Drops the avatar and action buttons |
 | Print, fit to the page width | only when too wide | Never, only when too wide, or always |
 | Print, keep pictures and tables whole | on | |
@@ -193,6 +203,10 @@ None of these break anything, but each one looks like a bug if it arrives unanno
 - The snooze choices appear in the right-click Snooze menu and in the ribbon's Snooze menu while
   it acts on the message list. A message open in a window or tab of its own keeps Outlook's own
   presets, and so do both menus if an Outlook update moves the code the choices rely on.
+- Switching From in place works between the accounts signed in to Outlook. A draft that started
+  in a shared mailbox moves too, but its old copy stays in that mailbox's Drafts. A forward keeps
+  Outlook's copy of the original in the new account's Drafts until it is sent, since Outlook may
+  still read the forwarded content from it.
 - Microsoft updates Outlook often. A tweak that leans on something they move will stop working
   on its own, and only that tweak: the mod changes nothing in Outlook itself.
 

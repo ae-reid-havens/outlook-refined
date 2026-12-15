@@ -4061,7 +4061,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   async function inDrafts(acct, id, via) {
     try {
       const [item, box] = await Promise.all([
-        owa(acct, 'GetItem', { __type: 'GetItemRequest:#Exchange', ItemShape: { __type: 'ItemResponseShape:#Exchange', BaseShape: 'IdOnly', AdditionalProperties: [{ __type: 'PropertyUri:#Exchange', FieldURI: 'ParentFolderId' }] }, ItemIds: itemIds(id) }, false, via),
+        owa(acct, 'GetItem', { __type: 'GetItemRequest:#Exchange', ItemShape: { __type: 'ItemResponseShape:#Exchange', BaseShape: 'IdOnly', AdditionalProperties: [PROP('item:ParentFolderId')] }, ItemIds: itemIds(id) }, false, via),
         owa(acct, 'GetFolder', { __type: 'GetFolderRequest:#Exchange', FolderShape: { __type: 'FolderResponseShape:#Exchange', BaseShape: 'IdOnly' }, FolderIds: [{ __type: 'DistinguishedFolderId:#Exchange', Id: 'drafts' }] }, false, via),
       ]);
       const it = item.ResponseMessages.Items[0].Items[0], f = box.ResponseMessages.Items[0].Folders[0];

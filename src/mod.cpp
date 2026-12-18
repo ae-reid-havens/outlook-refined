@@ -1,8 +1,8 @@
 // ==WindhawkMod==
 // @id              outlook-refined
 // @name            Outlook Refined
-// @description     Restyles new Outlook: favorites groups, per-account compose buttons, folder colors, a resizable folder pane, a month-grid agenda, Other under Focused, a tidier calendar and reading pane, snooze choices, in-place From switching, and a print layout
-// @version         0.10.0
+// @description     Restyles new Outlook: 16 skins, favorites groups, per-account compose buttons, folder colors, a resizable pane, a month-grid agenda, Other under Focused, a tidier calendar and reading pane, snooze choices, in-place From switching, print layout
+// @version         0.11.0
 // @author          Analytic Endeavors
 // @homepage        https://analyticendeavors.com/
 // @github          https://github.com/ae-reid-havens
@@ -82,6 +82,15 @@ Choose a date. Later today shows while Outlook offers it, times follow Outlook's
 handed to Outlook's own snooze code inside the page,
 so the message is snoozed exactly as Outlook's own presets do it; the mod sends
 nothing itself. A message open in a window of its own may keep Outlook's presets.
+
+**Skins:** a Skins tab on the ribbon, beside Home, View and Help, recolors
+the whole window in one of 16 skins, the same ones as the Skins for Office mod:
+Everyday (Analytic Endeavors, Blue Hills, Classic Gray and more), Vintage (Blue,
+Silver and Black, after Office 2007) and Fun (Phosphor Terminal, Neon Grid and
+more). Grays take the skin's colors and Outlook's blues its accent; mail keeps
+its own colors. Default goes back to Outlook's own. The Skin setting picks one
+too, for when an Outlook update moves the ribbon; a pick on the tab is kept until
+that setting changes.
 
 **From, another account:** picking an address from another account in a
 draft's From menu moves the draft to that account in the same window instead
@@ -196,6 +205,27 @@ in English.
 - fromSwitch: true
   $name: Switch From in place
   $description: Picking another account in a draft's From menu moves the draft to that account in the same window instead of opening a blank message. Where an organization does not allow items to move between accounts, the new message Outlook opens gets the recipients, subject and text written so far. On by default; after a switch it moves the old draft, and a reply's copy of the original in the new account's Drafts, to Deleted Items through Outlook's mail service. Turn it off to stop those calls
+- skin: default
+  $name: Skin
+  $description: Recolors the whole window. The Skins tab on the ribbon picks one too; a pick there is kept until this setting changes
+  $options:
+  - default: Default (Outlook's own colors)
+  - ae: Analytic Endeavors
+  - blue: Blue Hills
+  - classic: Classic Gray
+  - orchid: Midnight Orchid
+  - frost: Arctic Frost
+  - paper: Graph Paper
+  - ink: High Contrast Ink
+  - vintageblue: Vintage Blue
+  - vintagesilver: Vintage Silver
+  - vintageblack: Vintage Black
+  - phosphor: Phosphor Terminal
+  - neon: Neon Grid
+  - starship: Starship Console
+  - hazard: Hazard Suit
+  - orc: Orc Hall
+  - terran: Terran Console
 - printCompactHeader: true
   $name: Print, compact header
   $description: Drops the avatar and action buttons and tightens the sender block, so more of the message fits the first page
@@ -347,7 +377,7 @@ void AddList(std::wstring& json, PCWSTR name, std::initializer_list<PCWSTR> fiel
 constexpr PCWSTR kStoreKeys[] = {
     L"olkt-favorites", L"olkt-account-order", L"olkt-folds",        L"olkt-pane-width",
     L"olkt-agenda-height", L"olkt-other-height", L"olkt-other-split", L"olkt-other-folds",
-    L"olkt-folder-colors",
+    L"olkt-folder-colors", L"olkt-skin",
 };
 constexpr size_t kStoreMaxChars = 65536;  // read buffer, so a larger value an older version saved still loads
 // The longest value written: Windhawk's portable storage (an INI file) accepts more but reads
@@ -436,6 +466,7 @@ void BuildScript() {
     AddBool(json, L"hideRibbonGroupLabels");
     AddBool(json, L"snoozeChoices");
     AddBool(json, L"fromSwitch");
+    AddString(json, L"skin");
     AddBool(json, L"printCompactHeader");
     AddString(json, L"printFit");
     AddBool(json, L"printKeepChartsWhole");

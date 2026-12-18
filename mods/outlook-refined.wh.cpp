@@ -4340,9 +4340,9 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     }
   }
   function sourceRuleCount() {
-    let n = 0;
-    for (const sh of sourceSheets()) { try { n += sh.cssRules.length; } catch {} }
-    return n;
+    let k = 0, n = 0;
+    for (const sh of sourceSheets()) { k++; try { n += sh.cssRules.length; } catch {} }
+    return `${k}:${n}`;
   }
   function skinCss(skin, srcLight) {
     // One block per source rule, in source order, so the cascade between them is kept.
@@ -4377,7 +4377,16 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     const bg = `background-color:${hex6(back)} !important`;
     if (out.length > before) out[out.length - 1] = out[out.length - 1].replace(/}$/, `;${bg}}`);
     else out.push(`:root:root{${bg}}`);
-    return out.join('\n');
+    // Screen only: printing keeps Outlook's own colors.
+    return `@media screen{\n${out.join('\n')}\n}`;
+  }
+  // A cheap fingerprint of Outlook's inline values, so a changed color (not just a changed
+  // count) rebuilds the skin.
+  function inlineHash() {
+    const t = document.documentElement.style.cssText;
+    let h = 2166136261;
+    for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619);
+    return h >>> 0;
   }
 
   // The skin in use: the one picked on the Skins tab, unless the "skin" setting has changed since
@@ -4387,6 +4396,8 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     try { saved = JSON.parse(store.getItem(SKIN_KEY) || 'null'); } catch {}
     const setting = cfg.skin;
     if (saved && typeof saved === 'object' && saved.setting === setting && (saved.id === '' || skinById(saved.id))) return saved.id;
+    // A changed setting replaces the pick for good, so setting it back does not bring the pick back.
+    if (saved) { try { store.removeItem(SKIN_KEY); } catch {} }
     return skinById(setting) ? setting : '';
   }
   let skinStyle = null, skinSig = '', skinShown = '';
@@ -4394,7 +4405,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     const skin = skinById(chosenSkin());
     // Rebuilt only when something it reads changed: the skin, Outlook's theme, or its sheets.
     const srcLight = skin ? sourceLight() : false;
-    const sig = skin ? `${skin.id}|${srcLight}|${sourceRuleCount()}|${document.documentElement.style.length}` : '';
+    const sig = skin ? `${skin.id}|${srcLight}|${sourceRuleCount()}|${inlineHash()}` : '';
     if (!force && sig === skinSig && (!skin || (skinStyle && skinStyle.isConnected))) return;
     skinSig = sig;
     if (!skin) { if (skinStyle) skinStyle.remove(); skinStyle = null; }
@@ -4427,6 +4438,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     const list = ribbonTabs();
     if (!list) return;
     if (skinTab && skinTab.isConnected && skinTab.parentElement === list) return;
+    closeSkinBar();
     if (skinTab) skinTab.remove();
     const tabs = [...list.querySelectorAll('[role="tab"]')];
     const plain = tabs.find(t => t.getAttribute('aria-selected') !== 'true');

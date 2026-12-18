@@ -87,9 +87,9 @@ nothing itself. A message open in a window of its own may keep Outlook's presets
 the whole window in one of 16 skins, the same ones as the Skins for Office mod:
 Everyday (Analytic Endeavors, Blue Hills, Classic Gray and more), Vintage (Blue,
 Silver and Black, after Office 2007) and Fun (Phosphor Terminal, Neon Grid and
-more). Grays take the skin's colors and Outlook's blues its accent. A message
-shows in its own colors: a light skin on dark Outlook undoes Outlook's dark-mode
-recoloring, and a dark skin on light Outlook shows it on white. Default goes back to Outlook's own. The Skin setting picks one
+more). Grays take the skin's colors and Outlook's blues its accent. Every skin
+comes in a light and a dark version, and Outlook's own Light or Dark setting
+picks which one shows. Default goes back to Outlook's own. The Skin setting picks one
 too, for when an Outlook update moves the ribbon; a pick on the tab is kept until
 that setting changes.
 

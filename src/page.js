@@ -4107,46 +4107,41 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     if (saved) { try { store.removeItem(SKIN_KEY); } catch {} }
     return skinById(setting) ? setting : '';
   }
-  // Message bodies keep the colors Outlook gave them for its own theme. In dark mode Outlook
-  // rewrites a message's colors inline (important) and keeps the originals in data-ogsc and
-  // data-ogsb (style color and background) and data-ogac and data-ogab (color and bgcolor
-  // attributes). A light skin over dark Outlook puts those originals back; a dark skin over
-  // light Outlook shows the message on white, as it was written.
-  const OG_STYLE = [['data-ogsc', 'color'], ['data-ogsb', 'background-color']];
-  const OG_ATTR = [['data-ogac', 'color'], ['data-ogab', 'bgcolor']];
-  function restoreOriginal(e) {
-    const kept = { style: e.getAttribute('style') };
-    for (const [og, a] of OG_ATTR) if (e.hasAttribute(og)) { kept[a] = e.getAttribute(a); const v = e.getAttribute(og); if (v && v !== 'revert') e.setAttribute(a, v); else e.removeAttribute(a); }
-    for (const [og, p] of OG_STYLE) if (e.hasAttribute(og)) { const v = e.getAttribute(og); if (v && v !== 'revert') e.style.setProperty(p, v, 'important'); else e.style.removeProperty(p); }
-    e.setAttribute('data-olkt-og', JSON.stringify(kept));
+  // The other version of a skin, for Outlook's other mode: each color keeps its hue and has its
+  // lightness flipped, with the text colors held where they still read on the new background;
+  // the accent is lifted (or deepened) where it would not read. Outlook's own Light or Dark
+  // setting picks the version, so the remap never has to invert lightness.
+  function flipColor(c, f) {
+    const [h, l, s] = rgbToHls(((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255);
+    const [nl, ns] = f(l, s);
+    const [r, g, b] = hlsToRgb(h, nl, ns);
+    return (pyRound(r * 255) << 16) | (pyRound(g * 255) << 8) | pyRound(b * 255);
   }
-  function undoOriginals() {
-    for (const e of document.querySelectorAll('[data-olkt-og]')) {
-      let kept = {};
-      try { kept = JSON.parse(e.getAttribute('data-olkt-og')) || {}; } catch {}
-      e.removeAttribute('data-olkt-og');
-      if (kept.style == null) e.removeAttribute('style'); else e.setAttribute('style', kept.style);
-      for (const [, a] of OG_ATTR) if (a in kept) { if (kept[a] == null) e.removeAttribute(a); else e.setAttribute(a, kept[a]); }
+  const skinIsLight = skin => rgbLum(skin.ramp[0]) > rgbLum(skin.ramp[7]);
+  const skinVersions = new Map();
+  function skinVersion(skin, light) {
+    if (!skin || skinIsLight(skin) === light) return skin;
+    let v = skinVersions.get(skin.id);
+    if (!v) {
+      const toDark = !light;
+      const ramp = skin.ramp.map((c, i) => flipColor(c, (l, s) => {
+        let n = 1 - l;
+        if (toDark) n = i >= 6 ? Math.max(n, 0.85) : i === 5 ? Math.max(n, 0.65) : n;
+        else n = i >= 6 ? Math.min(n, 0.22) : i === 5 ? Math.min(n, 0.4) : n;
+        return [n, i >= 5 ? Math.min(s, 0.7) : s];
+      }));
+      const accent = flipColor(skin.accent, (l, s) => toDark ? (l < 0.55 ? [0.62, Math.min(1, s + 0.1)] : [l, s]) : (l > 0.5 ? [0.38, s] : [l, s]));
+      v = { ...skin, ramp, accent };
+      skinVersions.set(skin.id, v);
     }
-  }
-  function skinBodies() {
-    const skin = skinById(chosenSkin());
-    let mode = '';
-    if (skin) {
-      const skinLight = rgbLum(skin.ramp[0]) > rgbLum(skin.ramp[7]), srcLight = sourceLight();
-      mode = skinLight && !srcLight ? 'restore' : !skinLight && srcLight ? 'paper' : '';
-    }
-    if (mode === 'restore') {
-      for (const e of document.querySelectorAll(`${BODY} :is([data-ogsc], [data-ogsb], [data-ogac], [data-ogab]):not([data-olkt-og])`)) restoreOriginal(e);
-    } else if (document.querySelector('[data-olkt-og]')) undoOriginals();
-    document.documentElement.toggleAttribute('data-olkt-paper', mode === 'paper');
+    return v;
   }
   let skinStyle = null, skinSig = '', skinShown = '';
   function applySkin(force) {
-    skinBodies();
-    const skin = skinById(chosenSkin());
+    const base = skinById(chosenSkin());
     // Rebuilt only when something it reads changed: the skin, Outlook's theme, or its sheets.
-    const srcLight = skin ? sourceLight() : false;
+    const srcLight = base ? sourceLight() : false;
+    const skin = skinVersion(base, srcLight);
     const sig = skin ? `${skin.id}|${srcLight}|${sourceRuleCount()}|${inlineHash()}` : '';
     if (!force && sig === skinSig && (!skin || (skinStyle && skinStyle.isConnected))) return;
     skinSig = sig;
@@ -4160,8 +4155,8 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       skinStyle.textContent = skinCss(skin, srcLight);
     }
     // Our own panes read their background from Outlook's at draw time: draw them again.
-    if ((skin ? skin.id : '') !== skinShown) {
-      skinShown = skin ? skin.id : '';
+    if ((skin ? `${skin.id}|${srcLight}` : '') !== skinShown) {
+      skinShown = skin ? `${skin.id}|${srcLight}` : '';
       try { if (agenda) renderAgenda(); } catch {}
       try { renderOther(); } catch {}
       if (skinBar) fillSkinBar();
@@ -4241,10 +4236,10 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     b.title = skin ? skin.name : 'No skin (Outlook\'s own colors)';
     b.setAttribute('aria-label', b.title);
     if (skin) {
-      const r = skin.ramp;
+      const v = skinVersion(skin, sourceLight()), r = v.ramp;
       b.style.setProperty('--sk-bg', hex6(r[1]));
       b.style.setProperty('--sk-top', hex6(r[0]));
-      b.style.setProperty('--sk-ac', hex6(skin.accent));
+      b.style.setProperty('--sk-ac', hex6(v.accent));
       b.style.setProperty('--sk-tx', hex6(r[6]));
     } else b.classList.add('olkt-skinnone');
     // Outlook enforces Trusted Types, so no innerHTML.
@@ -4272,7 +4267,6 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   }
   function skinBarCss() {
     return [
-      `@media screen{html[data-olkt-paper] ${BODY}{background:#fff !important;color:#000 !important}}`,
       `[data-olkt-skins-open]>:not(.olkt-skinbar){visibility:hidden}`,
       `[data-olkt-skins-open]{position:relative}`,
       `.olkt-skinbar{position:absolute;inset:0;z-index:2;display:flex;align-items:stretch;gap:0;padding:4px 8px 2px;background:transparent;overflow-x:auto;overflow-y:hidden}`,
@@ -4297,8 +4291,6 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     skinTab = null; skinTabs = null;
     if (skinStyle) skinStyle.remove();
     skinStyle = null; skinSig = '';
-    undoOriginals();
-    document.documentElement.removeAttribute('data-olkt-paper');
   }
 
   function ensure() {

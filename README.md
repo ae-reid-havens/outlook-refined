@@ -70,8 +70,9 @@ one of 16 skins, the same ones as the [Skins for Office](https://windhawk.net/mo
 mod: Everyday (Analytic Endeavors, Blue Hills, Classic Gray, Midnight Orchid, Arctic Frost, Graph
 Paper, High Contrast Ink), Vintage (Blue, Silver and Black, after Office 2007) and Fun (Phosphor
 Terminal, Neon Grid, Starship Console, Hazard Suit, Orc Hall, Terran Console). Outlook's grays take
-the skin's colors and its blues the skin's accent, so every pane, menu and dialog follows; mail
-keeps its own colors. Default goes back to Outlook's own. The Skin setting picks one too, for when
+the skin's colors and its blues the skin's accent, so every pane, menu and dialog follows. A
+message shows in its own colors: a light skin on dark Outlook undoes Outlook's dark-mode
+recoloring, and a dark skin on light Outlook shows the message on white. Default goes back to Outlook's own. The Skin setting picks one too, for when
 an Outlook update moves the ribbon; a pick on the tab is kept until that setting changes.
 
 **From, another account.** Picking an address from another account in a draft's From menu

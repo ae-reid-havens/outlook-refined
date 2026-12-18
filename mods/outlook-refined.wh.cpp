@@ -2,7 +2,7 @@
 // @id              outlook-refined
 // @name            Outlook Refined
 // @description     Restyles new Outlook: 16 skins, favorites groups, per-account compose buttons, folder colors, a resizable pane, a month-grid agenda, Other under Focused, a tidier calendar and reading pane, snooze choices, in-place From switching, print layout
-// @version         0.11.0
+// @version         0.11.1
 // @author          Analytic Endeavors
 // @homepage        https://analyticendeavors.com/
 // @github          https://github.com/ae-reid-havens
@@ -87,8 +87,9 @@ nothing itself. A message open in a window of its own may keep Outlook's presets
 the whole window in one of 16 skins, the same ones as the Skins for Office mod:
 Everyday (Analytic Endeavors, Blue Hills, Classic Gray and more), Vintage (Blue,
 Silver and Black, after Office 2007) and Fun (Phosphor Terminal, Neon Grid and
-more). Grays take the skin's colors and Outlook's blues its accent; mail keeps
-its own colors. Default goes back to Outlook's own. The Skin setting picks one
+more). Grays take the skin's colors and Outlook's blues its accent. A message
+shows in its own colors: a light skin on dark Outlook undoes Outlook's dark-mode
+recoloring, and a dark skin on light Outlook shows it on white. Default goes back to Outlook's own. The Skin setting picks one
 too, for when an Outlook update moves the ribbon; a pick on the tab is kept until
 that setting changes.
 
@@ -4400,8 +4401,43 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     if (saved) { try { store.removeItem(SKIN_KEY); } catch {} }
     return skinById(setting) ? setting : '';
   }
+  // Message bodies keep the colors Outlook gave them for its own theme. In dark mode Outlook
+  // rewrites a message's colors inline (important) and keeps the originals in data-ogsc and
+  // data-ogsb (style color and background) and data-ogac and data-ogab (color and bgcolor
+  // attributes). A light skin over dark Outlook puts those originals back; a dark skin over
+  // light Outlook shows the message on white, as it was written.
+  const OG_STYLE = [['data-ogsc', 'color'], ['data-ogsb', 'background-color']];
+  const OG_ATTR = [['data-ogac', 'color'], ['data-ogab', 'bgcolor']];
+  function restoreOriginal(e) {
+    const kept = { style: e.getAttribute('style') };
+    for (const [og, a] of OG_ATTR) if (e.hasAttribute(og)) { kept[a] = e.getAttribute(a); const v = e.getAttribute(og); if (v && v !== 'revert') e.setAttribute(a, v); else e.removeAttribute(a); }
+    for (const [og, p] of OG_STYLE) if (e.hasAttribute(og)) { const v = e.getAttribute(og); if (v && v !== 'revert') e.style.setProperty(p, v, 'important'); else e.style.removeProperty(p); }
+    e.setAttribute('data-olkt-og', JSON.stringify(kept));
+  }
+  function undoOriginals() {
+    for (const e of document.querySelectorAll('[data-olkt-og]')) {
+      let kept = {};
+      try { kept = JSON.parse(e.getAttribute('data-olkt-og')) || {}; } catch {}
+      e.removeAttribute('data-olkt-og');
+      if (kept.style == null) e.removeAttribute('style'); else e.setAttribute('style', kept.style);
+      for (const [, a] of OG_ATTR) if (a in kept) { if (kept[a] == null) e.removeAttribute(a); else e.setAttribute(a, kept[a]); }
+    }
+  }
+  function skinBodies() {
+    const skin = skinById(chosenSkin());
+    let mode = '';
+    if (skin) {
+      const skinLight = rgbLum(skin.ramp[0]) > rgbLum(skin.ramp[7]), srcLight = sourceLight();
+      mode = skinLight && !srcLight ? 'restore' : !skinLight && srcLight ? 'paper' : '';
+    }
+    if (mode === 'restore') {
+      for (const e of document.querySelectorAll(`${BODY} :is([data-ogsc], [data-ogsb], [data-ogac], [data-ogab]):not([data-olkt-og])`)) restoreOriginal(e);
+    } else if (document.querySelector('[data-olkt-og]')) undoOriginals();
+    document.documentElement.toggleAttribute('data-olkt-paper', mode === 'paper');
+  }
   let skinStyle = null, skinSig = '', skinShown = '';
   function applySkin(force) {
+    skinBodies();
     const skin = skinById(chosenSkin());
     // Rebuilt only when something it reads changed: the skin, Outlook's theme, or its sheets.
     const srcLight = skin ? sourceLight() : false;
@@ -4470,7 +4506,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     // Outlook's selected tab is drawn as a plain one and ours as selected, by swapping classes.
     skinSel = sel;
     sel.dataset.olktSel = sel.className;
-    sel.className = skinTab.dataset.olktPlain;
+    sel.className = skinTab.dataset.olktPlain.replace(/(^| )olkt-skintab(?= |$)/, '').trim();
     sel.setAttribute('aria-selected', 'false');
     skinTab.className = sel.dataset.olktSel + ' olkt-skintab';
     skinTab.setAttribute('aria-selected', 'true');
@@ -4530,6 +4566,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   }
   function skinBarCss() {
     return [
+      `@media screen{html[data-olkt-paper] ${BODY}{background:#fff !important;color:#000 !important}}`,
       `[data-olkt-skins-open]>:not(.olkt-skinbar){visibility:hidden}`,
       `[data-olkt-skins-open]{position:relative}`,
       `.olkt-skinbar{position:absolute;inset:0;z-index:2;display:flex;align-items:stretch;gap:0;padding:4px 8px 2px;background:transparent;overflow-x:auto;overflow-y:hidden}`,
@@ -4554,6 +4591,8 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     skinTab = null; skinTabs = null;
     if (skinStyle) skinStyle.remove();
     skinStyle = null; skinSig = '';
+    undoOriginals();
+    document.documentElement.removeAttribute('data-olkt-paper');
   }
 
   function ensure() {

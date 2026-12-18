@@ -497,6 +497,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     // answer n is the state as it stood when question n arrived, and a key this page
     // wrote after sending question n is newer than answers 1 to n: it is kept over them.
     let sent = 0, received = 0, askedAt = 0, again = false, retry = 0;
+    let armedRoot = null, stopped = false;  // see arm()
     const writtenAfter = new Map();  // key -> how many questions had gone out before it was written
     const ask = () => {
       // One question at a time; a trigger meanwhile asks once more after the answer. An
@@ -557,15 +558,27 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
         try { applyState(); } catch {}
       };
       channel.addEventListener('message', onMessage);
+      arm();
+      ask();
+    }
+    // Outlook opens some windows (Settings, compose) ahead of time as about:blank and fills
+    // them later with document.open(), which drops every listener on the window and the
+    // document. The theme timer survives it and calls arm() again: adding a listener twice is
+    // a no-op, and a replaced document asks for the state at once.
+    function arm() {
+      if (stopped || !channel || !S.key) return;
       window.addEventListener('focus', ask);
       document.addEventListener('visibilitychange', onVisible);
       // On the document, which exists from the start; this script runs before the page
       // has an html element. Both events bubble up to it as the pointer or a drag comes in.
       document.addEventListener('mouseover', onEnter, true);
       document.addEventListener('dragenter', onEnter, true);
-      ask();
+      const root = document.documentElement;
+      if (armedRoot && root && root !== armedRoot) ask();
+      if (root) armedRoot = root;
     }
     return {
+      arm,
       getItem: key => (mem.has(key) ? mem.get(key) : null),
       setItem: (key, value) => {
         if (!loaded) return;
@@ -582,6 +595,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       stop() {
         // A copy that has been replaced saves nothing more over the one that replaced it.
         loaded = false;
+        stopped = true;
         clearTimeout(retry);
         window.removeEventListener('focus', ask);
         document.removeEventListener('visibilitychange', onVisible);
@@ -2475,7 +2489,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // A theme switch changes no element the observer watches, so the colors check the theme
   // every two seconds, and only while one is set.
   let themeTimer = 0;
-  const onThemeTick = () => { applySkin(); if (Object.keys(folderColors).length && isDarkTheme() !== colorsDark) ensureFolderColors(); };
+  const onThemeTick = () => { store.arm(); applySkin(); if (Object.keys(folderColors).length && isDarkTheme() !== colorsDark) ensureFolderColors(); };
   function restoreFolderColors() {
     document.querySelectorAll('[data-olkt-color]').forEach(box => box.removeAttribute('data-olkt-color'));
     if (colorStyle) colorStyle.remove();

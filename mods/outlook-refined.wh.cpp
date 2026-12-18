@@ -4323,37 +4323,61 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   }
   // The override sheet: each rule that defines a color variable gets the same selector with the
   // skinned value, marked important so it also wins over the values Outlook writes inline.
-  function skinCss(skin) {
-    const srcLight = !document.documentElement.classList.contains('dark');
-    const blocks = new Map();
-    const take = (sel, st) => {
-      let list = null;
+  // Whether Outlook itself is light, read from its own inline --white (the page background; the
+  // skin's override is a sheet, so the inline value stays Outlook's). The "dark" class stays on
+  // after a switch to the light theme, so it is only a fallback.
+  function sourceLight() {
+    const h = document.documentElement, v = h.style.getPropertyValue('--white').trim();
+    const m = /^#([0-9a-f]{6})$/i.exec(v);
+    if (m) return rgbLum(parseInt(m[1], 16)) >= 128;
+    return !h.classList.contains('dark');
+  }
+  // Outlook's own sheets, and how many rules they hold: a skin is rebuilt when that changes.
+  function* sourceSheets() {
+    for (const sh of document.styleSheets) {
+      const own = sh.ownerNode && sh.ownerNode.id;
+      if (own !== 'olkt-skin' && own !== 'olkt-style') yield sh;
+    }
+  }
+  function sourceRuleCount() {
+    let n = 0;
+    for (const sh of sourceSheets()) { try { n += sh.cssRules.length; } catch {} }
+    return n;
+  }
+  function skinCss(skin, srcLight) {
+    // One block per source rule, in source order, so the cascade between them is kept.
+    const out = [];
+    const take = (sel, st, wrap) => {
+      const list = [];
       for (const p of st) {
         if (!p.startsWith('--') || p.startsWith('--olkt') || p === '--customColor') continue;
         const n = skinValue(st.getPropertyValue(p), skin, srcLight);
-        if (!n) continue;
-        if (!list) list = blocks.get(sel) || blocks.set(sel, []).get(sel);
-        list.push(`${p}:${n} !important`);
+        if (n) list.push(`${p}:${n} !important`);
       }
+      if (list.length) out.push(wrap.reduceRight((css, w) => `${w}{${css}}`, `${sel}{${list.join(';')}}`));
     };
-    take('html', document.documentElement.style);
-    const walk = rules => {
+    const walk = (rules, wrap) => {
       for (const r of rules) {
-        if (r.cssRules && !r.style) walk(r.cssRules);
-        else if (r.style && r.selectorText && r.style.length && !r.selectorText.includes('olkt')) take(r.selectorText, r.style);
+        if (r.style && r.selectorText) { if (r.style.length && !r.selectorText.includes('olkt')) take(r.selectorText, r.style, wrap); }
+        else if (r.cssRules) {
+          // Media, supports and container blocks keep their condition; layers keep their name.
+          const head = r.conditionText != null ? `@${r.constructor === CSSMediaRule ? 'media' : r.constructor === CSSSupportsRule ? 'supports' : 'container'} ${r.conditionText}`
+            : r.name != null && typeof CSSLayerBlockRule !== 'undefined' && r instanceof CSSLayerBlockRule ? `@layer ${r.name}` : null;
+          walk(r.cssRules, head ? [...wrap, head] : wrap);
+        }
       }
     };
-    for (const sh of document.styleSheets) {
-      const own = sh.ownerNode && sh.ownerNode.id;
-      if (own === 'olkt-skin' || own === 'olkt-style') continue;
-      try { walk(sh.cssRules); } catch {}
-    }
+    for (const sh of sourceSheets()) { try { walk(sh.cssRules, []); } catch {} }
+    // Outlook's inline values on html come last and match more strongly, as inline values do.
     // Where nothing is drawn (the app bar down the left side), Outlook shows its window behind
     // the page; a skin paints it, as the Office mod draws the frame solid instead of Mica.
     const back = skinRemap(srcLight ? 250 : 10, srcLight ? 250 : 10, srcLight ? 250 : 10, skin, srcLight);
-    const html = blocks.get('html') || blocks.set('html', []).get('html');
-    html.push(`background-color:${hex6(back)} !important`);
-    return [...blocks].map(([s, d]) => `${s}{${d.join(';')}}`).join('\n');
+    const before = out.length;
+    take(':root:root', document.documentElement.style, []);
+    const bg = `background-color:${hex6(back)} !important`;
+    if (out.length > before) out[out.length - 1] = out[out.length - 1].replace(/}$/, `;${bg}}`);
+    else out.push(`:root:root{${bg}}`);
+    return out.join('\n');
   }
 
   // The skin in use: the one picked on the Skins tab, unless the "skin" setting has changed since
@@ -4369,7 +4393,8 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   function applySkin(force) {
     const skin = skinById(chosenSkin());
     // Rebuilt only when something it reads changed: the skin, Outlook's theme, or its sheets.
-    const sig = skin ? `${skin.id}|${document.documentElement.classList.contains('dark')}|${document.styleSheets.length}|${document.documentElement.style.length}` : '';
+    const srcLight = skin ? sourceLight() : false;
+    const sig = skin ? `${skin.id}|${srcLight}|${sourceRuleCount()}|${document.documentElement.style.length}` : '';
     if (!force && sig === skinSig && (!skin || (skinStyle && skinStyle.isConnected))) return;
     skinSig = sig;
     if (!skin) { if (skinStyle) skinStyle.remove(); skinStyle = null; }
@@ -4379,7 +4404,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
         skinStyle.id = 'olkt-skin';
         document.head.appendChild(skinStyle);
       }
-      skinStyle.textContent = skinCss(skin);
+      skinStyle.textContent = skinCss(skin, srcLight);
     }
     // Our own panes read their background from Outlook's at draw time: draw them again.
     if ((skin ? skin.id : '') !== skinShown) {
@@ -4416,6 +4441,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     for (let n; (n = walker.nextNode());) if (n.nodeValue.trim()) n.nodeValue = 'Skins';
     skinTab.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); skinBar ? closeSkinBar() : openSkinBar(); }, true);
     list.appendChild(skinTab);
+    if (skinTabs && skinTabs !== list) skinTabs.removeEventListener('click', onRibbonTabClick, true);
     skinTabs = list;
     list.addEventListener('click', onRibbonTabClick, true);
   }
@@ -4467,7 +4493,8 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       b.style.setProperty('--sk-ac', hex6(skin.accent));
       b.style.setProperty('--sk-tx', hex6(r[6]));
     } else b.classList.add('olkt-skinnone');
-    b.innerHTML = '<i></i><b></b><u></u>';
+    // Outlook enforces Trusted Types, so no innerHTML.
+    for (const t of ['i', 'b', 'u']) b.appendChild(document.createElement(t));
     b.addEventListener('click', () => { pickSkin(skin ? skin.id : ''); fillSkinBar(); });
     return b;
   }

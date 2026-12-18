@@ -9,6 +9,8 @@ Everything happens inside Outlook's own page. The mod restyles Outlook's element
 of its own; it never moves one of Outlook's, so Outlook keeps behaving as it did. Each tweak
 stands alone: if an Outlook update breaks one, the rest keep working.
 
+![Outlook cycling through its 16 skins](docs/skins-hero-v1.webp)
+
 ![The folder pane with grouped favorites, per-account compose buttons, a month grid and the
 agenda](docs/folder-pane.png)
 
@@ -74,6 +76,8 @@ the skin's colors and its blues the skin's accent, so every pane, menu and dialo
 comes in a light and a dark version, the second made from the first by flipping each color's
 lightness, and Outlook's own Light, Dark or Use system setting picks which one shows. Default goes back to Outlook's own. The Skin setting picks one too, for when
 an Outlook update moves the ribbon; a pick on the tab is kept until that setting changes.
+
+![The Skins tab open, picking one skin after another](docs/skins-tab-v1.webp)
 
 **From, another account.** Picking an address from another account in a draft's From menu
 moves the draft to that account in the same window, instead of opening a blank message. The

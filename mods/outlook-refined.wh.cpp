@@ -500,6 +500,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     let armedRoot = null, stopped = false;  // see arm()
     const writtenAfter = new Map();  // key -> how many questions had gone out before it was written
     const ask = () => {
+      if (pullOpener()) return;
       // One question at a time; a trigger meanwhile asks once more after the answer. An
       // answer that never came must not stop the asking for good, so after two seconds a
       // second question goes out. The count is left alone: a late answer then still lines
@@ -565,6 +566,25 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     // them later with document.open(), which drops every listener on the window and the
     // document. The theme timer survives it and calls arm() again: adding a listener twice is
     // a no-op, and a replaced document asks for the state at once.
+    // A window Outlook opened as about:blank (Settings, a popped-out compose) is not answered by
+    // the mod, which answers only documents from Outlook's own hosts (its address shows the main
+    // window's after document.open, but the browser still records about:blank). It shares the
+    // origin of the main window that opened it, so it reads the state from that window's copy.
+    function pullOpener() {
+      let snap = null;
+      try { const o = window.opener; if (o && o !== window && o.__olkt && o.__olkt.state) snap = o.__olkt.state(); } catch {}
+      if (!snap) return false;
+      const next = new Map(Array.from(snap, ([k, v]) => [String(k), String(v)]));
+      const same = loaded && next.size === mem.size && [...next].every(([k, v]) => mem.get(k) === v);
+      if (!same) {
+        mem.clear();
+        for (const [k, v] of next) mem.set(k, v);
+        loaded = true;
+        // The first pull runs while this script is still starting up: apply after it.
+        setTimeout(() => { try { applyState(); } catch {} }, 0);
+      }
+      return true;
+    }
     function arm() {
       if (stopped || !channel || !S.key) return;
       window.addEventListener('focus', ask);
@@ -579,6 +599,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     }
     return {
       arm,
+      snapshot: () => (loaded ? [...mem] : null),
       getItem: key => (mem.has(key) ? mem.get(key) : null),
       setItem: (key, value) => {
         if (!loaded) return;
@@ -4714,6 +4735,8 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   }
 
   window.__olkt = {
+    // The saved state, for a window this one opened (see pullOpener).
+    state() { return current() ? store.snapshot() : null; },
     // A popped-out window's copy hands its From watch to this one (see onFromPick).
     watchFrom(vs, line) { if (current() && cfg.fromSwitch) watchFrom(vs, line); },
     // `full` is passed by the mod when it is being disabled or unloaded: on top of the

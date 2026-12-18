@@ -1,8 +1,8 @@
 // ==WindhawkMod==
 // @id              outlook-refined
 // @name            Outlook Refined
-// @description     Restyles new Outlook: 16 skins, favorites groups, per-account compose buttons, folder colors, a resizable pane, a month-grid agenda, Other under Focused, a tidier calendar and reading pane, snooze choices, in-place From switching, print layout
-// @version         0.11.1
+// @description     Restyles new Outlook: 18 skins, favorites groups, per-account compose buttons, folder colors, a resizable pane, a month-grid agenda, Other under Focused, a tidier calendar and reading pane, snooze choices, in-place From switching, print layout
+// @version         0.12.0
 // @author          Analytic Endeavors
 // @homepage        https://analyticendeavors.com/
 // @github          https://github.com/ae-reid-havens
@@ -31,7 +31,7 @@ Microsoft Fabric: report design, semantic models, training and custom apps. This
 our free community tools. If your team needs a hand with its data and reporting work, we'd like
 to hear from you.
 
-![Outlook cycling through its 16 skins](https://raw.githubusercontent.com/ae-reid-havens/outlook-refined/main/docs/skins-hero-v1.webp)
+![Outlook cycling through its skins](https://raw.githubusercontent.com/ae-reid-havens/outlook-refined/main/docs/skins-hero-v1.webp)
 
 ![Folder pane](https://raw.githubusercontent.com/ae-reid-havens/outlook-refined/main/docs/folder-pane.png)
 
@@ -86,7 +86,7 @@ so the message is snoozed exactly as Outlook's own presets do it; the mod sends
 nothing itself. A message open in a window of its own may keep Outlook's presets.
 
 **Skins:** a Skins tab on the ribbon, beside Home, View and Help, recolors
-the whole window in one of 16 skins, the same ones as the Skins for Office mod:
+the whole window in one of 18 skins, the same ones as the Skins for Office mod:
 Everyday (Analytic Endeavors, Blue Hills, Classic Gray and more), Vintage (Blue,
 Silver and Black, after Office 2007) and Fun (Phosphor Terminal, Neon Grid and
 more). Grays take the skin's colors and Outlook's blues its accent. Every skin
@@ -231,6 +231,8 @@ in English.
   - hazard: Hazard Suit
   - orc: Orc Hall
   - terran: Terran Console
+  - eggplant: Eggplant
+  - noir: Noir
 - printCompactHeader: true
   $name: Print, compact header
   $description: Drops the avatar and action buttons and tightens the sender block, so more of the message fits the first page

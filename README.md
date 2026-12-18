@@ -65,6 +65,15 @@ Saturday is the next one). Each choice is handed to Outlook's own snooze code
 inside the page, so the message is snoozed exactly as Outlook's own presets do it, and the mod
 sends nothing itself.
 
+**Skins.** A Skins tab on the ribbon, beside Home, View and Help, recolors the whole window in
+one of 16 skins, the same ones as the [Skins for Office](https://windhawk.net/mods/office-skins)
+mod: Everyday (Analytic Endeavors, Blue Hills, Classic Gray, Midnight Orchid, Arctic Frost, Graph
+Paper, High Contrast Ink), Vintage (Blue, Silver and Black, after Office 2007) and Fun (Phosphor
+Terminal, Neon Grid, Starship Console, Hazard Suit, Orc Hall, Terran Console). Outlook's grays take
+the skin's colors and its blues the skin's accent, so every pane, menu and dialog follows; mail
+keeps its own colors. Default goes back to Outlook's own. The Skin setting picks one too, for when
+an Outlook update moves the ribbon; a pick on the tab is kept until that setting changes.
+
 **From, another account.** Picking an address from another account in a draft's From menu
 moves the draft to that account in the same window, instead of opening a blank message. The
 recipients, subject and text stay; the new account's signature goes in; a reply or forward
@@ -141,6 +150,7 @@ folder holding the installer, the mod, your settings and a note with the one com
 | Reading pane, body width | 90ch | A CSS width, or empty for Outlook's own |
 | Ribbon, hide group names | on | |
 | Snooze choices | on | Later today, Tomorrow AM and PM, This weekend, Next Monday and Tuesday |
+| Skin | Default | Outlook's own colors, or one of the 16 skins (the Skins tab picks one too) |
 | Switch From in place | on | Another account in a draft's From menu keeps the same window; the old draft goes to Deleted Items |
 | Print, compact header | on | Drops the avatar and action buttons |
 | Print, fit to the page width | only when too wide | Never, only when too wide, or always |

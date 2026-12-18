@@ -497,7 +497,9 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     // answer n is the state as it stood when question n arrived, and a key this page
     // wrote after sending question n is newer than answers 1 to n: it is kept over them.
     let sent = 0, received = 0, askedAt = 0, again = false, retry = 0;
-    let armedRoot = null, stopped = false;  // see arm()
+    let stopped = false;  // see arm()
+    // Outlook opens some windows (Settings, a popped-out compose) as about:blank; see pullOpener.
+    const blankStart = /^about:blank/.test(location.href);
     const writtenAfter = new Map();  // key -> how many questions had gone out before it was written
     const ask = () => {
       if (pullOpener()) return;
@@ -570,11 +572,26 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     // the mod, which answers only documents from Outlook's own hosts (its address shows the main
     // window's after document.open, but the browser still records about:blank). It shares the
     // origin of the main window that opened it, so it reads the state from that window's copy.
+    const openerCopy = () => { try { const o = window.opener; return o && o !== window && o.__olkt && o.__olkt.state ? o.__olkt : null; } catch { return null; } };
     function pullOpener() {
+      if (!blankStart) return false;
       let snap = null;
-      try { const o = window.opener; if (o && o !== window && o.__olkt && o.__olkt.state) snap = o.__olkt.state(); } catch {}
-      if (!snap) return false;
-      const next = new Map(Array.from(snap, ([k, v]) => [String(k), String(v)]));
+      try { const o = openerCopy(); snap = o && o.state(); } catch {}
+      if (!snap || !Array.isArray(snap.values)) return false;
+      const next = new Map();
+      for (const [k, v] of snap.values) if (STORE_KEYS.includes(k) && typeof v === 'string') next.set(k, v);
+      // Settings changed in Windhawk reach the opener's copy first: a new copy here takes over on
+      // them, as an answer from the mod would start one.
+      if (snap.config && typeof snap.config === 'object') {
+        const changed = configText(snap.config);
+        if (changed !== CONFIG_TEXT && changed !== failedConfig) {
+          try { runPage({ ...snap.config, key: S.key }, next, 0); return true; } catch (err) {
+            failedConfig = changed;
+            console.warn(`outlook-refined: the changed settings did not apply (${err.message}); restart Outlook to load them`);
+          }
+          if (!current()) return true;
+        }
+      }
       const same = loaded && next.size === mem.size && [...next].every(([k, v]) => mem.get(k) === v);
       if (!same) {
         mem.clear();
@@ -593,9 +610,9 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       // has an html element. Both events bubble up to it as the pointer or a drag comes in.
       document.addEventListener('mouseover', onEnter, true);
       document.addEventListener('dragenter', onEnter, true);
+      // A document this copy has not seen yet (the first one, or one document.open() made) asks.
       const root = document.documentElement;
-      if (armedRoot && root && root !== armedRoot) ask();
-      if (root) armedRoot = root;
+      if (root && !root.olktArmed) { root.olktArmed = true; ask(); }
     }
     return {
       arm,
@@ -604,12 +621,15 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       setItem: (key, value) => {
         if (!loaded) return;
         mem.set(key, String(value));
+        // The mod does not take writes from a window that started blank: its opener saves them.
+        if (blankStart) { const o = openerCopy(); if (o && o.set) o.set(key, String(value)); return; }
         noteWrite(key);
         post('olkt-set\n' + S.key + '\n' + key + '\n' + String(value));
       },
       removeItem: key => {
         if (!loaded) return;
         mem.delete(key);
+        if (blankStart) { const o = openerCopy(); if (o && o.set) o.set(key, null); return; }
         noteWrite(key);
         post('olkt-set\n' + S.key + '\n' + key + '\n');
       },
@@ -1085,6 +1105,9 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     // Snooze presets that make way for the snooze choices.
     if (cfg.snooze) out.push('[data-olkt-snz-hide]{display:none!important}');
     out.push(skinBarCss());
+    // Outlook's notices (Moved to, Deleted, with Undo) sit in the message list column but run past
+    // its edge when the list is narrow, and the reading pane, drawn later, covered their end.
+    out.push(`.fui-Toaster{z-index:1000}`);
     return out.join('\n');
   }
 
@@ -2510,7 +2533,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // A theme switch changes no element the observer watches, so the colors check the theme
   // every two seconds, and only while one is set.
   let themeTimer = 0;
-  const onThemeTick = () => { store.arm(); applySkin(); if (Object.keys(folderColors).length && isDarkTheme() !== colorsDark) ensureFolderColors(); };
+  const onThemeTick = () => { store.arm(); if (themeTimer) listen(); applySkin(); if (Object.keys(folderColors).length && isDarkTheme() !== colorsDark) ensureFolderColors(); };
   function restoreFolderColors() {
     document.querySelectorAll('[data-olkt-color]').forEach(box => box.removeAttribute('data-olkt-color'));
     if (colorStyle) colorStyle.remove();
@@ -4331,7 +4354,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     if (!(h >= 0.52 && h <= 0.70 && s > 0.25)) return -1;  // Outlook's blue family only
     const ac = skin.accent;
     const [ah, al, as] = rgbToHls(((ac >> 16) & 255) / 255, ((ac >> 8) & 255) / 255, (ac & 255) / 255);
-    const skinLight = rgbLum(skin.ramp[0]) > rgbLum(skin.ramp[7]);
+    const skinLight = skin.light != null ? skin.light : skinIsLight(skin);
     if (srcLight !== skinLight) { l = 1 - l; if (srcLight && l > al) l = al + (l - al) * 0.3; }
     const [rr, gg, bb] = hlsToRgb(ah, l, Math.min(1, s, as));
     return (pyRound(rr * 255) << 16) | (pyRound(gg * 255) << 8) | pyRound(bb * 255);
@@ -4447,11 +4470,34 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     return (pyRound(r * 255) << 16) | (pyRound(g * 255) << 8) | pyRound(b * 255);
   }
   const skinIsLight = skin => rgbLum(skin.ramp[0]) > rgbLum(skin.ramp[7]);
+  // Outlook draws hover, pressed and drag-over shades a step or two from its background, so a
+  // skin whose first steps sit close together (Phosphor's near-blacks, or any skin flipped, or
+  // the Office-built ramps whose first steps are chrome colors in any order) hides them. Steps 1
+  // to 4 are kept in order away from step 0, at least Outlook's own gap apart in a light version
+  // and 75% of it in a dark one (so near-black skins keep their black); hue and saturation stay.
+  function skinSteps(ramp, light) {
+    const hls = ramp.map(c => rgbToHls(((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255));
+    const dir = light ? -1 : 1, k = light ? 1 : 0.75;
+    const out = ramp.slice();
+    let prev = hls[0][1];
+    for (let i = 1; i <= 4; i++) {
+      const floor = k * (SKIN_SRC[i] - SKIN_SRC[i - 1]) / 255;
+      const l = Math.min(1, Math.max(0, dir > 0 ? Math.max(hls[i][1], prev + floor) : Math.min(hls[i][1], prev - floor)));
+      if (l !== hls[i][1]) out[i] = flipColor(ramp[i], (_, sat) => [l, sat]);
+      prev = l;
+    }
+    return out;
+  }
+  // The version of a skin shown in Outlook's current mode: the skin itself when its lightness
+  // matches, otherwise its flip. light is set on each, and the remap reads it from there.
   const skinVersions = new Map();
   function skinVersion(skin, light) {
-    if (!skin || skinIsLight(skin) === light) return skin;
-    let v = skinVersions.get(skin.id);
-    if (!v) {
+    if (!skin) return skin;
+    const id = `${skin.id}|${light}`;
+    let v = skinVersions.get(id);
+    if (v) return v;
+    if (skinIsLight(skin) === light) v = { ...skin, ramp: skinSteps(skin.ramp, light), light };
+    else {
       const toDark = !light;
       const ramp = skin.ramp.map((c, i) => flipColor(c, (l, s) => {
         let n = 1 - l;
@@ -4460,16 +4506,16 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
         return [n, i >= 5 ? Math.min(s, 0.7) : s];
       }));
       const accent = flipColor(skin.accent, (l, s) => toDark ? (l < 0.55 ? [0.62, Math.min(1, s + 0.1)] : [l, s]) : (l > 0.5 ? [0.38, s] : [l, s]));
-      v = { ...skin, ramp, accent };
-      skinVersions.set(skin.id, v);
+      v = { ...skin, ramp: skinSteps(ramp, light), accent, light };
     }
+    skinVersions.set(id, v);
     return v;
   }
   let skinStyle = null, skinSig = '', skinShown = '';
   function applySkin(force) {
     const base = skinById(chosenSkin());
     // Rebuilt only when something it reads changed: the skin, Outlook's theme, or its sheets.
-    const srcLight = base ? sourceLight() : false;
+    const srcLight = sourceLight();
     const skin = skinVersion(base, srcLight);
     const sig = skin ? `${skin.id}|${srcLight}|${sourceRuleCount()}|${inlineHash()}` : '';
     if (!force && sig === skinSig && (!skin || (skinStyle && skinStyle.isConnected))) return;
@@ -4484,8 +4530,9 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       skinStyle.textContent = skinCss(skin, srcLight);
     }
     // Our own panes read their background from Outlook's at draw time: draw them again.
-    if ((skin ? `${skin.id}|${srcLight}` : '') !== skinShown) {
-      skinShown = skin ? `${skin.id}|${srcLight}` : '';
+    // Also on a mode switch with no skin: the gallery's chips show the version for the mode.
+    if (`${skin ? skin.id : ''}|${srcLight}` !== skinShown) {
+      skinShown = `${skin ? skin.id : ''}|${srcLight}`;
       try { if (agenda) renderAgenda(); } catch {}
       try { renderOther(); } catch {}
       if (skinBar) fillSkinBar();
@@ -4721,14 +4768,23 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     // A copy replaced before the page finished loading never starts.
     if (!current()) return;
     render();
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['title'] });
+    listen();
+    themeTimer = setInterval(onThemeTick, 2000);
+  }
+  // Adding a listener twice is a no-op, so this runs again from the theme timer: a window that
+  // document.open() refilled (see the store's arm()) gets its listeners and observer back.
+  let observedBody = null;
+  function listen() {
+    if (document.body && document.body !== observedBody) {
+      observedBody = document.body;
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['title'] });
+    }
     document.addEventListener('pointerdown', onDocPointer, true);
     document.addEventListener('pointerdown', onWellPress, true);
     document.addEventListener('keydown', onDocKey, true);
     document.addEventListener('keydown', onWellKey, true);
     document.addEventListener('contextmenu', onColorContextMenu, true);
     document.addEventListener('click', onFromPick, true);
-    themeTimer = setInterval(onThemeTick, 2000);
     window.addEventListener('resize', onResize);
     window.addEventListener('beforeprint', onBeforePrint);
     window.addEventListener('afterprint', onAfterPrint);
@@ -4736,7 +4792,15 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
 
   window.__olkt = {
     // The saved state, for a window this one opened (see pullOpener).
-    state() { return current() ? store.snapshot() : null; },
+    state() {
+      if (!current()) return null;
+      const { key, ...config } = S;
+      return { values: store.snapshot(), config };
+    },
+    set(key, value) {
+      if (!current() || !STORE_KEYS.includes(key)) return;
+      if (value == null) store.removeItem(key); else store.setItem(key, String(value));
+    },
     // A popped-out window's copy hands its From watch to this one (see onFromPick).
     watchFrom(vs, line) { if (current() && cfg.fromSwitch) watchFrom(vs, line); },
     // `full` is passed by the mod when it is being disabled or unloaded: on top of the

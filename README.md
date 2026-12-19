@@ -79,6 +79,15 @@ an Outlook update moves the ribbon; a pick on the tab is kept until that setting
 
 ![The Skins tab open, picking one skin after another](docs/skins-tab-v1.webp)
 
+**Sync with Office.** With the [Skins for Office](https://windhawk.net/mods/office-skins) mod
+installed, the Skins tab has a Sync with Office button. It is one switch shared by both mods (in
+Word, Excel and PowerPoint it is Office and Outlook): while it is on, a skin picked in Outlook goes
+to Word, Excel and PowerPoint, and one picked there reaches Outlook the next time you switch to
+its window. Turning it on while the two show different skins asks which one both should use. An
+Office app set to Just this app keeps its own skin. The switch and the shared skin live in Skins
+for Office's choices file, which Outlook reads and writes but never creates; Outlook also notes
+there which skin it shows, and tells open Office windows to read the file again after a change.
+
 **From, another account.** Picking an address from another account in a draft's From menu
 moves the draft to that account in the same window, instead of opening a blank message. The
 recipients, subject and text stay; the new account's signature goes in; a reply or forward

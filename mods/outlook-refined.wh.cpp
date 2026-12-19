@@ -97,6 +97,15 @@ that setting changes.
 
 ![The Skins tab](https://raw.githubusercontent.com/ae-reid-havens/outlook-refined/main/docs/skins-tab-v1.webp)
 
+**Sync with Office.** With the [Skins for Office](https://windhawk.net/mods/office-skins) mod
+installed, the Skins tab has a Sync with Office button. It is one switch shared by both mods (in
+Word, Excel and PowerPoint it is Office and Outlook): while it is on, a skin picked in Outlook goes
+to Word, Excel and PowerPoint, and one picked there reaches Outlook the next time you switch to
+its window. Turning it on while the two show different skins asks which one both should use. An
+Office app set to Just this app keeps its own skin. The switch and the shared skin live in Skins
+for Office's choices file, which Outlook reads and writes but never creates; Outlook also notes
+there which skin it shows, and tells open Office windows to read the file again after a change.
+
 **From, another account:** picking an address from another account in a
 draft's From menu moves the draft to that account in the same window instead
 of opening a blank message: recipients, subject and text stay, the new
@@ -457,7 +466,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   if (window.__olkt) window.__olkt.remove();
   const gen = window.__olktGen = (window.__olktGen || 0) + 1;
   const current = () => window.__olktGen === gen;
-  const OURS = '.olkt-head, .olkt-accounts, .olkt-compose, .olkt-menu, .olkt-rename, .olkt-resize, .olkt-agenda, .olkt-other, .olkt-other-toggle, .olkt-merge, .olkt-snooze, .olkt-skinbar, .olkt-skintab, #olkt-skin, #olkt-style';
+  const OURS = '.olkt-head, .olkt-accounts, .olkt-compose, .olkt-menu, .olkt-rename, .olkt-resize, .olkt-agenda, .olkt-other, .olkt-other-toggle, .olkt-merge, .olkt-snooze, .olkt-skinbar, .olkt-skintab, .olkt-syncback, #olkt-skin, #olkt-style';
   document.querySelectorAll(OURS).forEach(n => n.remove());
 
   const FOLD_KEY = 'olkt-folds';
@@ -475,6 +484,9 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   const CONFIG_TEXT = configText(S);
   const COLORS_KEY = 'olkt-folder-colors';
   const STORE_KEYS = [COLORS_KEY, FOLD_KEY, WIDTH_KEY, FAVORITES_KEY, ACCOUNT_ORDER_KEY, 'olkt-agenda-height', 'olkt-other-height', 'olkt-other-split', 'olkt-other-folds', 'olkt-skin'];
+  // Skins for Office, as the mod reads its choices file in each state answer: whether it is
+  // installed, whether Sync with Office is on, and Office's shared skin ('none' for no skin).
+  let office = { found: false, sync: false, skin: 'none' };
   const store = (() => {
     const mem = new Map();
     // A copy started by a settings change takes over the state the copy before it had
@@ -532,11 +544,17 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
         if (owed > 0) { owed--; return; }
         const n = received = Math.min(received + 1, sent);
         const next = new Map();
-        let parsed = true, config = null;
+        let parsed = true, config = null, officeChanged = false;
         try {
           const saved = JSON.parse(text.slice('olkt-state\n'.length));
           for (const key of STORE_KEYS) if (typeof saved[key] === 'string') next.set(key, saved[key]);
           if (saved.config && typeof saved.config === 'object') config = saved.config;
+          const o = saved.office;
+          if (o && typeof o === 'object') {
+            const read = { found: o.found === true, sync: o.sync === true, skin: typeof o.skin === 'string' ? o.skin : 'none' };
+            officeChanged = JSON.stringify(read) !== JSON.stringify(office);
+            office = read;
+          }
         } catch { parsed = false; }
         // A value this page wrote after this question went out is newer than the answer.
         if (parsed) for (const [k, after] of writtenAfter) if (after >= n) { if (mem.has(k)) next.set(k, mem.get(k)); else next.delete(k); }
@@ -544,7 +562,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
         // them with this state (its generation check tears this one down) and asks again
         // itself. Settings that a new copy failed to start on are not tried twice. An open
         // rename box or menu is left alone: a later answer carries the same settings.
-        if (config && !document.querySelector('.olkt-rename, .olkt-menu')) {
+        if (config && !document.querySelector('.olkt-rename, .olkt-menu, .olkt-syncback')) {
           const changed = configText(config);
           if (changed !== CONFIG_TEXT && changed !== failedConfig) {
             try { runPage({ ...config, key: S.key }, next, sent - n); return; } catch (err) {
@@ -559,6 +577,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
         if (again) { again = false; ask(); }
         // An answer that will not parse: a page still waiting for its first one asks again.
         if (!parsed) { if (!loaded) { clearTimeout(retry); retry = setTimeout(ask, 1000); } return; }
+        if (officeChanged) { try { fillSkinBar(); } catch {} }
         // An answer usually holds nothing new: no redraw then.
         const same = loaded && next.size === mem.size && [...next].every(([k, v]) => mem.get(k) === v);
         if (same) return;
@@ -634,6 +653,13 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
         if (blankStart) { const o = openerCopy(); if (o && o.set) o.set(key, String(value)); return; }
         noteWrite(key);
         post('olkt-set\n' + S.key + '\n' + key + '\n' + String(value));
+      },
+      // The Sync with Office switch ('on-outlook', 'on-office' or 'off'). The mod keeps it in
+      // Skins for Office's file, not in the store, and the state asked for next carries it.
+      officeSync: value => {
+        if (!loaded || blankStart) return;
+        post('olkt-set\n' + S.key + '\nolkt-office-sync\n' + value);
+        ask();
       },
       removeItem: key => {
         if (!loaded) return;
@@ -4673,6 +4699,8 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   }
   function fillSkinBar() {
     if (!skinBar) return;
+    // The button that had focus has it again after the redraw, for the keyboard's sake.
+    const focused = [...skinBar.querySelectorAll('button')].indexOf(document.activeElement);
     skinBar.replaceChildren();
     const group = (label, chips) => {
       const g = document.createElement('div');
@@ -4688,6 +4716,101 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     };
     group('Default', [skinChip(null)]);
     SKIN_FAMILIES.forEach((f, i) => group(f, SKINS.filter(s => s.family === i).map(skinChip)));
+    syncBtn = office.found ? syncButton() : null;
+    if (syncBtn) group('Sync', [syncBtn]);
+    const again = focused >= 0 && skinBar.querySelectorAll('button')[focused];
+    if (again) again.focus();
+  }
+
+  // Sync with Office: one switch shared with Skins for Office, shown only where that mod is
+  // installed (the mod reads its choices file). Turning it on while the two show different
+  // skins asks which one both should use; Office's side asks the same from its own tab.
+  let syncBtn = null, syncDialog = null;
+  const skinLabel = id => { const s = skinById(id); return s ? s.name : 'no skin'; };
+  function syncButton() {
+    const b = el('button', 'olkt-syncbtn');
+    b.type = 'button';
+    b.title = 'Use the same skin in Outlook and in Word, Excel and PowerPoint';
+    b.setAttribute('aria-pressed', String(office.sync));
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('aria-hidden', 'true');
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    // Two arrows chasing each other, the agenda's repeating-event loop.
+    p.setAttribute('d', 'M4 6.5a4 4 0 0 1 6.9-2.2M12 9.5a4 4 0 0 1-6.9 2.2M10.4 4.3h2.2V2.1M5.6 11.7H3.4v2.2');
+    svg.appendChild(p);
+    b.append(svg, el('span', null, 'Sync with Office'));
+    b.addEventListener('click', () => {
+      if (office.sync) { setOfficeSync('off'); return; }
+      const mine = chosenSkin(), theirs = skinById(office.skin) ? office.skin : '';
+      // Already the same: Office's pick is left exactly as it is.
+      if (mine === theirs) setOfficeSync('on-office');
+      else openSyncDialog(mine, theirs);
+    });
+    return b;
+  }
+  function setOfficeSync(value) {
+    office = { ...office, sync: value !== 'off' };
+    if (syncBtn) syncBtn.setAttribute('aria-pressed', String(office.sync));
+    store.officeSync(value);
+  }
+  // A modal dialog drawn as Outlook's own are, with Outlook's colors (so it follows light and
+  // dark and the skin). Esc and Cancel change nothing; Tab stays inside; focus goes back to
+  // the button.
+  function openSyncDialog(mine, theirs) {
+    closeSyncDialog();
+    const back = el('div', 'olkt-syncback');
+    const dlg = el('div', 'olkt-syncdlg');
+    dlg.setAttribute('role', 'dialog');
+    dlg.setAttribute('aria-modal', 'true');
+    dlg.setAttribute('aria-labelledby', 'olkt-sync-title');
+    dlg.setAttribute('aria-describedby', 'olkt-sync-body');
+    const title = el('h2', 'olkt-synctitle', 'Sync skins with Office?');
+    title.id = 'olkt-sync-title';
+    const body = el('p', 'olkt-syncbody', 'Outlook and Office use different skins. Which one should both use?');
+    body.id = 'olkt-sync-body';
+    const choice = (main, note, value) => {
+      const b = el('button', 'olkt-synccl');
+      b.type = 'button';
+      b.append(el('b', null, main), el('span', null, note));
+      b.addEventListener('click', () => { closeSyncDialog(); setOfficeSync(value); });
+      return b;
+    };
+    const useMine = choice(`Use Outlook's skin (${skinLabel(mine)})`,
+      mine ? `Word, Excel and PowerPoint switch to ${skinLabel(mine)}.` : 'Word, Excel and PowerPoint go back to their own colors.', 'on-outlook');
+    const useTheirs = choice(`Use Office's skin (${skinLabel(theirs)})`,
+      theirs ? `Outlook switches to ${skinLabel(theirs)}.` : 'Outlook goes back to its own colors.', 'on-office');
+    const cancel = el('button', 'olkt-synccancel', 'Cancel');
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => closeSyncDialog());
+    const foot = el('div', 'olkt-syncfoot');
+    foot.append(cancel);
+    dlg.append(title, body, useMine, useTheirs, foot);
+    back.append(dlg);
+    // A press beside the dialog does nothing, and leaves the focus where it is.
+    back.addEventListener('pointerdown', ev => { if (ev.target === back) ev.preventDefault(); });
+    document.body.appendChild(back);
+    syncDialog = back;
+    window.addEventListener('keydown', onSyncKey, true);
+    useMine.focus();
+  }
+  // Ahead of Outlook's own handlers, so none of its shortcuts runs behind the dialog.
+  function onSyncKey(ev) {
+    if (!syncDialog) return;
+    ev.stopPropagation();
+    if (ev.key === 'Escape') { ev.preventDefault(); closeSyncDialog(); return; }
+    if (ev.key !== 'Tab') return;
+    ev.preventDefault();
+    const items = [...syncDialog.querySelectorAll('button')], at = items.indexOf(document.activeElement);
+    const next = at < 0 ? (ev.shiftKey ? items.length - 1 : 0) : (at + (ev.shiftKey ? items.length - 1 : 1)) % items.length;
+    items[next].focus();
+  }
+  function closeSyncDialog() {
+    if (!syncDialog) return;
+    syncDialog.remove();
+    syncDialog = null;
+    window.removeEventListener('keydown', onSyncKey, true);
+    if (syncBtn && syncBtn.isConnected) syncBtn.focus();
   }
   function skinBarCss() {
     return [
@@ -4716,10 +4839,30 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       `.olkt-skinchip u{position:absolute;left:6px;top:15px;width:34px;height:4px;border-radius:2px;background:var(--sk-tx);opacity:.75}`,
       `.olkt-skinnone{background:linear-gradient(135deg,var(--colorNeutralBackground1,#292929) 50%,var(--colorNeutralBackground3,#141414) 50%)}`,
       `.olkt-skinnone::after{content:'';position:absolute;left:50%;top:-6px;bottom:-6px;width:2px;background:var(--colorPaletteRedForeground1,#e37d80);transform:rotate(45deg)}`,
+      // Sync with Office, pressed as Outlook's ribbon shows a toggle that is on.
+      `.olkt-syncbtn{display:flex;align-items:center;gap:6px;height:32px;padding:0 8px;box-sizing:border-box;border:1px solid transparent;border-radius:var(--borderRadiusMedium,4px);background:transparent;color:var(--colorNeutralForeground1,#e6e6e6);font:inherit;font-size:var(--fontSizeBase300,14px);white-space:nowrap;cursor:pointer}`,
+      `.olkt-syncbtn:hover{background:var(--colorSubtleBackgroundHover,rgba(128,128,128,.15))}`,
+      `.olkt-syncbtn[aria-pressed="true"]{background:var(--colorBrandBackground2,rgba(71,158,245,.15));border-color:var(--colorBrandStroke2,#479ef5)}`,
+      `.olkt-syncbtn[aria-pressed="true"]:hover{background:var(--colorBrandBackground2Hover,rgba(71,158,245,.22))}`,
+      `.olkt-syncbtn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round}`,
+      `.olkt-syncbtn:focus-visible,.olkt-synccl:focus-visible,.olkt-synccancel:focus-visible{outline:2px solid var(--colorStrokeFocus2,#fff);outline-offset:1px}`,
+      // Its dialog, as Outlook's own: a rounded surface over a dimmed window.
+      `.olkt-syncback{position:fixed;inset:0;z-index:100002;display:flex;align-items:center;justify-content:center;background:var(--colorBackgroundOverlay,rgba(0,0,0,.4))}`,
+      `.olkt-syncdlg{box-sizing:border-box;width:min(480px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto;padding:24px;display:flex;flex-direction:column;gap:8px;background:var(--colorNeutralBackground1,#292929);color:var(--colorNeutralForeground1,#e6e6e6);border:1px solid var(--colorTransparentStroke,transparent);border-radius:var(--borderRadiusXLarge,8px);box-shadow:var(--shadow64,0 32px 64px rgba(0,0,0,.24),0 0 8px rgba(0,0,0,.2));font-family:var(--fontFamilyBase,inherit);font-size:var(--fontSizeBase300,14px);line-height:var(--lineHeightBase300,20px)}`,
+      `.olkt-synctitle{margin:0 0 4px;font-size:var(--fontSizeBase500,20px);line-height:var(--lineHeightBase500,28px);font-weight:var(--fontWeightSemibold,600)}`,
+      `.olkt-syncbody{margin:0 0 8px}`,
+      `.olkt-synccl{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;box-sizing:border-box;padding:10px 12px;text-align:left;font:inherit;color:inherit;background:var(--colorNeutralBackground1,#292929);border:1px solid var(--colorNeutralStroke1,#666);border-radius:var(--borderRadiusMedium,4px);cursor:pointer}`,
+      `.olkt-synccl:hover{background:var(--colorNeutralBackground1Hover,#3d3d3d);border-color:var(--colorNeutralStroke1Hover,#757575)}`,
+      `.olkt-synccl b{font-weight:var(--fontWeightSemibold,600)}`,
+      `.olkt-synccl span{font-size:var(--fontSizeBase200,12px);line-height:var(--lineHeightBase200,16px);color:var(--colorNeutralForeground2,#d6d6d6)}`,
+      `.olkt-syncfoot{display:flex;justify-content:flex-end;margin-top:16px}`,
+      `.olkt-synccancel{min-width:96px;padding:5px 12px;font:inherit;font-weight:var(--fontWeightSemibold,600);color:inherit;background:var(--colorNeutralBackground1,#292929);border:1px solid var(--colorNeutralStroke1,#666);border-radius:var(--borderRadiusMedium,4px);cursor:pointer}`,
+      `.olkt-synccancel:hover{background:var(--colorNeutralBackground1Hover,#3d3d3d)}`,
     ].join('\n');
   }
   function removeSkins() {
     closeSkinBar();
+    closeSyncDialog();
     if (skinTabs) skinTabs.removeEventListener('click', onRibbonTabClick, true);
     if (skinTab) skinTab.remove();
     skinTab = null; skinTabs = null;

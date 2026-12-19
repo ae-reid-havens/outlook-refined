@@ -9,7 +9,7 @@ Everything happens inside Outlook's own page. The mod restyles Outlook's element
 of its own; it never moves one of Outlook's, so Outlook keeps behaving as it did. Each tweak
 stands alone: if an Outlook update breaks one, the rest keep working.
 
-![Outlook cycling through its 16 skins](docs/skins-hero-v1.webp)
+![Outlook cycling through its skins](docs/skins-hero-v1.webp)
 
 ![The folder pane with grouped favorites, per-account compose buttons, a month grid and the
 agenda](docs/folder-pane.png)
@@ -68,10 +68,10 @@ inside the page, so the message is snoozed exactly as Outlook's own presets do i
 sends nothing itself.
 
 **Skins.** A Skins tab on the ribbon, beside Home, View and Help, recolors the whole window in
-one of 16 skins, the same ones as the [Skins for Office](https://windhawk.net/mods/office-skins)
+one of 18 skins, the same ones as the [Skins for Office](https://windhawk.net/mods/office-skins)
 mod: Everyday (Analytic Endeavors, Blue Hills, Classic Gray, Midnight Orchid, Arctic Frost, Graph
 Paper, High Contrast Ink), Vintage (Blue, Silver and Black, after Office 2007) and Fun (Phosphor
-Terminal, Neon Grid, Starship Console, Hazard Suit, Orc Hall, Terran Console). Outlook's grays take
+Terminal, Neon Grid, Starship Console, Hazard Suit, Orc Hall, Terran Console, and two after the 1990s and 2000s Windows color schemes: Eggplant and Noir). Outlook's grays take
 the skin's colors and its blues the skin's accent, so every pane, menu and dialog follows. Every skin
 comes in a light and a dark version, the second made from the first by flipping each color's
 lightness, and Outlook's own Light, Dark or Use system setting picks which one shows. Default goes back to Outlook's own. The Skin setting picks one too, for when
@@ -155,7 +155,7 @@ folder holding the installer, the mod, your settings and a note with the one com
 | Reading pane, body width | 90ch | A CSS width, or empty for Outlook's own |
 | Ribbon, hide group names | on | |
 | Snooze choices | on | Later today, Tomorrow AM and PM, This weekend, Next Monday and Tuesday |
-| Skin | Default | Outlook's own colors, or one of the 16 skins (the Skins tab picks one too) |
+| Skin | Default | Outlook's own colors, or one of the 18 skins (the Skins tab picks one too) |
 | Switch From in place | on | Another account in a draft's From menu keeps the same window; the old draft goes to Deleted Items |
 | Print, compact header | on | Drops the avatar and action buttons |
 | Print, fit to the page width | only when too wide | Never, only when too wide, or always |

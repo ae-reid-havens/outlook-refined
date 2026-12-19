@@ -650,21 +650,42 @@ void FindOfficeFiles(std::wstring storage) {
     g_officeFiles[1] = parent + L"local@office-skins\\choices-" + sid + L".ini";
 }
 
-// The choices file in use, or empty when there is none: the one written last when both exist.
+bool FileTime(const std::wstring& file, FILETIME& time) {
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    if (file.empty() || !GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &data) ||
+        (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        return false;
+    }
+    time = data.ftLastWriteTime;
+    return true;
+}
+
+bool FileExists(const std::wstring& file) {
+    FILETIME time;
+    return FileTime(file, time);
+}
+
+// The choices file in use, or empty when there is none. Office writes targets.ini beside
+// its choices file and Outlook never does, so the folder with the newer targets.ini is the
+// live one (Outlook's own writes to a stale file bump that file's time, which says nothing).
+// Only when neither folder has a targets.ini is the choices file written last used.
 std::wstring OfficeFile() {
-    std::wstring best;
-    FILETIME bestTime = {};
+    std::wstring best, bestTarget;
+    FILETIME bestTime = {}, bestTargetTime = {};
     for (const std::wstring& file : g_officeFiles) {
-        WIN32_FILE_ATTRIBUTE_DATA data;
-        if (file.empty() || !GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &data) ||
-            (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-            continue;
+        size_t slash = file.find_last_of(L'\\');
+        FILETIME time, targetTime;
+        if (slash != std::wstring::npos && FileTime(file.substr(0, slash + 1) + L"targets.ini", targetTime) &&
+            (bestTarget.empty() || CompareFileTime(&targetTime, &bestTargetTime) > 0)) {
+            bestTarget = file;
+            bestTargetTime = targetTime;
         }
-        if (best.empty() || CompareFileTime(&data.ftLastWriteTime, &bestTime) > 0) {
+        if (FileTime(file, time) && (best.empty() || CompareFileTime(&time, &bestTime) > 0)) {
             best = file;
-            bestTime = data.ftLastWriteTime;
+            bestTime = time;
         }
     }
+    if (!bestTarget.empty()) return FileExists(bestTarget) ? bestTarget : std::wstring();
     return best;
 }
 
@@ -675,7 +696,16 @@ std::wstring IniString(const std::wstring& file, PCWSTR section, PCWSTR key) {
 }
 
 bool IniFlag(const std::wstring& file, PCWSTR section, PCWSTR key) {
-    return GetPrivateProfileIntW(section, key, 0, file.c_str()) != 0;
+    // As Office reads it: the whole value must be a decimal number, else 0.
+    std::wstring text = IniString(file, section, key);
+    size_t at = !text.empty() && text[0] == L'-' ? 1 : 0;
+    if (at >= text.size()) return false;
+    bool nonzero = false;
+    for (; at < text.size(); ++at) {
+        if (text[at] < L'0' || text[at] > L'9') return false;
+        nonzero = nonzero || text[at] != L'0';
+    }
+    return nonzero;
 }
 
 void IniWrite(const std::wstring& file, PCWSTR section, PCWSTR key, const std::wstring& value) {
@@ -742,6 +772,7 @@ std::wstring CurrentOutlookSkin() {
 }
 
 void WriteOutlookSection(const std::wstring& file) {
+    if (!FileExists(file)) return;  // never recreate a file Office removed
     IniWrite(file, L"Outlook", L"Present", L"1");
     IniWrite(file, L"Outlook", L"Skin", CurrentOutlookSkin());
 }
@@ -765,6 +796,7 @@ void NotifyOffice() {
 // Outlook's skin becomes Office's shared pick: Skin, and with Auto light and dark on, the
 // pick for the mode Windows apps are in now.
 void GiveSkinToOffice(const std::wstring& file) {
+    if (!FileExists(file)) return;
     std::wstring id = CurrentOutlookSkin();
     std::wstring value = id.empty() ? L"none" : id;
     IniWrite(file, L"Choices", L"Skin", value);
@@ -792,8 +824,7 @@ void SkinChanged() {
 }
 
 // Before a state answer, so the answer carries Office's pick.
-void SyncBeforeAnswer() {
-    std::wstring file = OfficeFile();
+void SyncBeforeAnswer(const std::wstring& file) {
     if (!file.empty() && IniFlag(file, L"Choices", L"SyncOutlook")) TakeSkinFromOffice(file);
 }
 
@@ -803,7 +834,7 @@ void SetOfficeSync(std::wstring_view value) {
     bool outlook = value == L"on-outlook", office = value == L"on-office";
     if (!outlook && !office && value != L"off") return;
     std::wstring file = OfficeFile();
-    if (file.empty()) return;
+    if (file.empty() || !FileExists(file)) return;
     IniWrite(file, L"Choices", L"SyncOutlook", outlook || office ? L"1" : L"0");
     if (outlook) {
         GiveSkinToOffice(file);
@@ -813,9 +844,31 @@ void SetOfficeSync(std::wstring_view value) {
     NotifyOffice();  // Office's Skins tab shows the switch too
 }
 
-// For the page: whether Skins for Office is there, whether sync is on, and Office's skin.
-std::wstring OfficeJson() {
+// At mod start: tells Office that Outlook is here and what it shows, and has open Office
+// windows read the file again. A "skin" setting changed while Outlook was closed counts as
+// a new pick (as in Wh_ModSettingsChanged) and goes to Office when sync is on, rather than
+// being replaced by Office's skin on the first ask.
+void OfficeAtStart() {
     std::wstring file = OfficeFile();
+    if (file.empty()) return;
+    std::wstring pick, pickedUnder;
+    AcquireSRWLockShared(&g_storeLock);
+    auto it = g_store.find(kSkinKey);
+    if (it != g_store.end()) pick = it->second;
+    ReleaseSRWLockShared(&g_storeLock);
+    std::wstring setting = SkinSetting();
+    bool stale = PickField(pick, L"setting", pickedUnder) && pickedUnder != setting;
+    if (stale) {
+        std::wstring id = CurrentOutlookSkin();
+        PutValue(kSkinKey, L"{\"id\":" + JsonString(id.c_str()) + L",\"setting\":" + JsonString(setting.c_str()) + L"}");
+    }
+    WriteOutlookSection(file);
+    if (stale && IniFlag(file, L"Choices", L"SyncOutlook")) GiveSkinToOffice(file);
+    NotifyOffice();
+}
+
+// For the page: whether Skins for Office is there, whether sync is on, and Office's skin.
+std::wstring OfficeJson(const std::wstring& file) {
     if (file.empty()) return L"{\"found\":false,\"sync\":false,\"skin\":\"none\"}";
     return std::wstring(L"{\"found\":true,\"sync\":") + (IniFlag(file, L"Choices", L"SyncOutlook") ? L"true" : L"false") +
            L",\"skin\":" + JsonString(OfficeSkin(file).c_str()) + L"}";
@@ -865,8 +918,9 @@ void HandleMessage(IUnknown* sender, PCWSTR text) {
         StoreValue(message.substr(0, name), message.substr(name + 1));
         return;
     }
-    SyncBeforeAnswer();
-    std::wstring answer = L"olkt-state\n" + StateJson(CurrentConfig(), OfficeJson());
+    std::wstring officeFile = OfficeFile();  // once, so the sync and the answer use the same file
+    SyncBeforeAnswer(officeFile);
+    std::wstring answer = L"olkt-state\n" + StateJson(CurrentConfig(), OfficeJson(officeFile));
     using Post_t = HRESULT(STDMETHODCALLTYPE*)(IUnknown*, LPCWSTR);
     reinterpret_cast<Post_t>(Slot(sender, kWebView_PostWebMessageAsString))(sender, answer.c_str());
 }
@@ -1355,8 +1409,7 @@ BOOL Wh_ModInit() {
     wchar_t storage[MAX_PATH] = {};
     size_t chars = Wh_GetModStoragePath(storage, MAX_PATH);
     if (chars && chars < MAX_PATH) FindOfficeFiles(std::wstring(storage, chars));
-    std::wstring officeFile = OfficeFile();
-    if (!officeFile.empty()) WriteOutlookSection(officeFile);
+    OfficeAtStart();
     if (HookLoader(false)) return TRUE;
     HMODULE kernelBase = GetModuleHandleW(L"kernelbase.dll");
     void* target = kernelBase ? (void*)GetProcAddress(kernelBase, "LoadLibraryExW") : nullptr;

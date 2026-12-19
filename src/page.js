@@ -270,11 +270,12 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
         if (officeChanged) { try { fillSkinBar(); } catch {} }
         // An answer usually holds nothing new: no redraw then.
         const same = loaded && next.size === mem.size && [...next].every(([k, v]) => mem.get(k) === v);
-        if (same) return;
+        if (same) { try { checkSyncDialog(); } catch {} return; }
         mem.clear();
         for (const [k, v] of next) mem.set(k, v);
         loaded = true;
         try { applyState(); } catch {}
+        try { checkSyncDialog(); } catch {}
       };
       channel.addEventListener('message', onMessage);
       arm();
@@ -346,10 +347,12 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       },
       // The Sync with Office switch ('on-outlook', 'on-office' or 'off'). The mod keeps it in
       // Skins for Office's file, not in the store, and the state asked for next carries it.
+      // False when the message cannot be sent, so the caller changes nothing.
       officeSync: value => {
-        if (!loaded || blankStart) return;
+        if (!loaded || blankStart) return false;
         post('olkt-set\n' + S.key + '\nolkt-office-sync\n' + value);
         ask();
+        return true;
       },
       removeItem: key => {
         if (!loaded) return;
@@ -4415,7 +4418,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   // Sync with Office: one switch shared with Skins for Office, shown only where that mod is
   // installed (the mod reads its choices file). Turning it on while the two show different
   // skins asks which one both should use; Office's side asks the same from its own tab.
-  let syncBtn = null, syncDialog = null;
+  let syncBtn = null, syncDialog = null, syncNamed = null;
   const skinLabel = id => { const s = skinById(id); return s ? s.name : 'no skin'; };
   function syncButton() {
     const b = el('button', 'olkt-syncbtn');
@@ -4440,15 +4443,17 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     return b;
   }
   function setOfficeSync(value) {
+    // Nothing changes on screen when the message cannot be sent.
+    if (!store.officeSync(value)) return;
     office = { ...office, sync: value !== 'off' };
     if (syncBtn) syncBtn.setAttribute('aria-pressed', String(office.sync));
-    store.officeSync(value);
   }
   // A modal dialog drawn as Outlook's own are, with Outlook's colors (so it follows light and
   // dark and the skin). Esc and Cancel change nothing; Tab stays inside; focus goes back to
   // the button.
   function openSyncDialog(mine, theirs) {
     closeSyncDialog();
+    syncNamed = { mine, theirs };
     const back = el('div', 'olkt-syncback');
     const dlg = el('div', 'olkt-syncdlg');
     dlg.setAttribute('role', 'dialog');
@@ -4494,6 +4499,13 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     const items = [...syncDialog.querySelectorAll('button')], at = items.indexOf(document.activeElement);
     const next = at < 0 ? (ev.shiftKey ? items.length - 1 : 0) : (at + (ev.shiftKey ? items.length - 1 : 1)) % items.length;
     items[next].focus();
+  }
+  // An answer that changed either skin the open dialog names closes it with nothing changed,
+  // so a choice never applies a skin other than the one it names.
+  function checkSyncDialog() {
+    if (!syncDialog || !syncNamed) return;
+    const theirs = skinById(office.skin) ? office.skin : '';
+    if (theirs !== syncNamed.theirs || chosenSkin() !== syncNamed.mine) closeSyncDialog();
   }
   function closeSyncDialog() {
     if (!syncDialog) return;

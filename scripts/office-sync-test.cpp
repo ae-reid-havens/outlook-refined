@@ -26,6 +26,17 @@ std::wstring StoredSkin() {
 
 bool Exists(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
+// Sets a file's last write time to `seconds` after a fixed start, creating it when asked.
+void Stamp(const std::wstring& path, int seconds, bool create) {
+    if (create) WritePrivateProfileStringW(L"x", L"y", L"1", path.c_str());
+    HANDLE h = CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    ULARGE_INTEGER t;
+    t.QuadPart = 132000000000000000ULL + (ULONGLONG)seconds * 10000000ULL;
+    FILETIME ft = {t.LowPart, t.HighPart};
+    SetFileTime(h, nullptr, nullptr, &ft);
+    CloseHandle(h);
+}
+
 int main() {
     wchar_t temp[MAX_PATH];
     GetTempPathW(MAX_PATH, temp);
@@ -50,7 +61,7 @@ int main() {
     Check(!file.empty() && file.starts_with(officeDir + L"\\choices-S-") && file.ends_with(L".ini"), "the file path");
     Check(g_officeFiles[1].starts_with(localDir + L"\\choices-S-"), "the local@ file path");
     Check(OfficeFile().empty(), "no file found");
-    Check(OfficeJson() == L"{\"found\":false,\"sync\":false,\"skin\":\"none\"}", "office state without the file");
+    Check(OfficeJson(OfficeFile()) == L"{\"found\":false,\"sync\":false,\"skin\":\"none\"}", "office state without the file");
     SetOfficeSync(L"on-outlook");
     StoreValue(L"olkt-skin", Pick(L"ae", L"default"));
     Check(!Exists(file) && !Exists(officeDir), "the file and its folder are never created");
@@ -63,8 +74,8 @@ int main() {
     Check(IniString(file, L"Outlook", L"Present") == L"1", "[Outlook] Present");
     Check(IniString(file, L"Outlook", L"Skin") == L"orchid", "[Outlook] Skin follows a pick");
     Check(IniString(file, L"Choices", L"Skin") == L"neon", "sync off leaves Office's pick alone");
-    Check(OfficeJson() == L"{\"found\":true,\"sync\":false,\"skin\":\"neon\"}", "office state, sync off");
-    SyncBeforeAnswer();
+    Check(OfficeJson(OfficeFile()) == L"{\"found\":true,\"sync\":false,\"skin\":\"neon\"}", "office state, sync off");
+    SyncBeforeAnswer(OfficeFile());
     Check(StoredSkin() == Pick(L"orchid", L"default"), "sync off: Office's pick does not reach Outlook");
 
     // Only the three values turn the switch.
@@ -101,12 +112,12 @@ int main() {
 
     // Before an answer, with sync on, Office's pick reaches Outlook, under the current setting.
     WritePrivateProfileStringW(L"Choices", L"Skin", L"none", file.c_str());
-    SyncBeforeAnswer();
+    SyncBeforeAnswer(OfficeFile());
     Check(StoredSkin() == Pick(L"", L"default"), "Office's none reaches Outlook as Default");
     WritePrivateProfileStringW(L"Choices", L"Skin", L"bogus", file.c_str());
-    SyncBeforeAnswer();
+    SyncBeforeAnswer(OfficeFile());
     Check(StoredSkin() == Pick(L"ae", L"default"), "an unknown Office id falls back to ae");
-    Check(StateJson(L"{}", OfficeJson()).find(L"\"office\":{\"found\":true,\"sync\":true,\"skin\":\"ae\"}") != std::wstring::npos,
+    Check(StateJson(L"{}", OfficeJson(OfficeFile())).find(L"\"office\":{\"found\":true,\"sync\":true,\"skin\":\"ae\"}") != std::wstring::npos,
           "the state answer carries the office object");
 
     // on-outlook: Outlook's skin for both.
@@ -117,14 +128,66 @@ int main() {
     Check(IniString(file, L"Choices", L"Skin") == L"orc", "on-outlook gives Outlook's skin to Office");
     Check(StoredSkin() == Pick(L"orc", L"default"), "on-outlook keeps Outlook's skin");
 
-    // The newer of the two files wins.
+    // Neither folder has targets.ini: the choices file written last wins.
+    std::wstring local = g_officeFiles[1];
     CreateDirectoryW(localDir.c_str(), nullptr);
-    Sleep(20);
-    WritePrivateProfileStringW(L"Choices", L"Skin", L"ink", g_officeFiles[1].c_str());
-    Check(OfficeFile() == g_officeFiles[1], "the newer file is used");
+    WritePrivateProfileStringW(L"Choices", L"Skin", L"ink", local.c_str());
+    Stamp(file, 100, false);
+    Stamp(local, 200, false);
+    Check(OfficeFile() == local, "no targets.ini: the newer choices file is used");
+
+    // targets.ini decides when there is one: the stale folder's file can be newer.
+    Stamp(officeDir + L"\\targets.ini", 300, true);
+    Check(OfficeFile() == file, "the folder with targets.ini wins over a newer choices file");
+    Stamp(localDir + L"\\targets.ini", 400, true);
+    Check(OfficeFile() == local, "the newer targets.ini wins");
+    Stamp(officeDir + L"\\targets.ini", 500, false);
+    Check(OfficeFile() == file, "the newer targets.ini wins, the other way");
+    DeleteFileW(file.c_str());
+    Check(OfficeFile().empty(), "the winning folder has no choices file: none is used");
+    WritePrivateProfileStringW(L"Choices", L"Skin", L"neon", file.c_str());
+    Stamp(officeDir + L"\\targets.ini", 500, false);
+
+    // Flags are read whole, as Office does.
+    WritePrivateProfileStringW(L"Choices", L"SyncOutlook", L"1", file.c_str());
+    Check(IniFlag(file, L"Choices", L"SyncOutlook"), "flag 1");
+    WritePrivateProfileStringW(L"Choices", L"SyncOutlook", L"1x", file.c_str());
+    Check(!IniFlag(file, L"Choices", L"SyncOutlook"), "flag 1x is not a number: 0");
+    WritePrivateProfileStringW(L"Choices", L"SyncOutlook", L"yes", file.c_str());
+    Check(!IniFlag(file, L"Choices", L"SyncOutlook"), "flag yes: 0");
+    WritePrivateProfileStringW(L"Choices", L"SyncOutlook", L"0", file.c_str());
+    Check(!IniFlag(file, L"Choices", L"SyncOutlook"), "flag 0");
+    WritePrivateProfileStringW(L"Choices", L"SyncOutlook", L"", file.c_str());
+    Check(!IniFlag(file, L"Choices", L"SyncOutlook"), "empty flag: 0");
+
+    // A file deleted under us is not recreated by any write batch.
+    DeleteFileW(file.c_str());
+    WriteOutlookSection(file);
+    GiveSkinToOffice(file);
+    Check(!Exists(file), "a deleted file is not recreated by the writes");
+    g_skinSetting = L"default";
+    SetOfficeSync(L"on-outlook");
+    Check(!Exists(file), "SetOfficeSync does not recreate a deleted file");
+
+    // At start: Office is told, and a setting changed while closed is a new pick.
+    WritePrivateProfileStringW(L"Choices", L"Skin", L"ink", file.c_str());
+    WritePrivateProfileStringW(L"Choices", L"SyncOutlook", L"1", file.c_str());
+    g_skinSetting = L"neon";
+    g_store[kSkinKey] = Pick(L"orc", L"default");
+    notified = g_officeNotified;
+    OfficeAtStart();
+    Check(g_officeNotified > notified, "start tells Office");
+    Check(IniString(file, L"Choices", L"Skin") == L"neon", "a setting changed while closed goes to Office");
+    Check(StoredSkin() == Pick(L"neon", L"neon"), "the pick is stored under the new setting");
+    g_store[kSkinKey] = Pick(L"orc", L"neon");
+    WritePrivateProfileStringW(L"Choices", L"Skin", L"ink", file.c_str());
+    OfficeAtStart();
+    Check(IniString(file, L"Choices", L"Skin") == L"ink", "an unchanged setting leaves Office's pick");
 
     DeleteFileW(file.c_str());
     DeleteFileW(g_officeFiles[1].c_str());
+    DeleteFileW((officeDir + L"\\targets.ini").c_str());
+    DeleteFileW((localDir + L"\\targets.ini").c_str());
     RemoveDirectoryW(officeDir.c_str());
     RemoveDirectoryW(localDir.c_str());
     RemoveDirectoryW(storage.c_str());

@@ -165,6 +165,8 @@ int main() {
     Check(OfficeFile() == file, "no Started at all: the newer targets.ini decides");
     DeleteFileW((officeDir + L"\\targets.ini").c_str());
     DeleteFileW((localDir + L"\\targets.ini").c_str());
+    Stamp(file, 600, false);
+    Stamp(local, 700, false);
     Check(OfficeFile() == local, "no Started and no targets.ini: the newer choices file");
     Stamp(officeDir + L"\\targets.ini", 500, true);
     Stamp(localDir + L"\\targets.ini", 400, true);

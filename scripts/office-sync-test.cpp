@@ -148,6 +148,27 @@ int main() {
     WritePrivateProfileStringW(L"Choices", L"Skin", L"neon", file.c_str());
     Stamp(officeDir + L"\\targets.ini", 500, false);
 
+    // [Office] Started beats targets.ini: the larger one is the running Office build.
+    WritePrivateProfileStringW(L"Office", L"Started", L"1000", file.c_str());
+    WritePrivateProfileStringW(L"Office", L"Started", L"2000", local.c_str());
+    Check(OfficeFile() == local, "the larger Started wins over the newer targets.ini");
+    WritePrivateProfileStringW(L"Office", L"Started", L"3000", file.c_str());
+    Check(OfficeFile() == file, "the larger Started wins, the other way");
+    WritePrivateProfileStringW(L"Office", L"Started", L"3000x", file.c_str());
+    Check(OfficeFile() == local, "a Started that is not digits only counts as 0");
+    WritePrivateProfileStringW(L"Office", L"Started", L"99999999999999999999", file.c_str());
+    Check(OfficeFile() == local, "a Started too large for 64 bits counts as 0");
+    WritePrivateProfileStringW(L"Office", L"Started", L"abc", local.c_str());
+    Check(OfficeFile() == file, "no valid Started: the newer targets.ini decides");
+    WritePrivateProfileStringW(L"Office", L"Started", nullptr, file.c_str());
+    WritePrivateProfileStringW(L"Office", L"Started", nullptr, local.c_str());
+    Check(OfficeFile() == file, "no Started at all: the newer targets.ini decides");
+    DeleteFileW((officeDir + L"\\targets.ini").c_str());
+    DeleteFileW((localDir + L"\\targets.ini").c_str());
+    Check(OfficeFile() == local, "no Started and no targets.ini: the newer choices file");
+    Stamp(officeDir + L"\\targets.ini", 500, true);
+    Stamp(localDir + L"\\targets.ini", 400, true);
+
     // Flags are read whole, as Office does.
     WritePrivateProfileStringW(L"Choices", L"SyncOutlook", L"1", file.c_str());
     Check(IniFlag(file, L"Choices", L"SyncOutlook"), "flag 1");
@@ -183,6 +204,47 @@ int main() {
     WritePrivateProfileStringW(L"Choices", L"Skin", L"ink", file.c_str());
     OfficeAtStart();
     Check(IniString(file, L"Choices", L"Skin") == L"ink", "an unchanged setting leaves Office's pick");
+
+    // Presence when the Office file appears after Outlook started: the first ask publishes
+    // [Outlook] and tells Office, once.
+    DeleteFileW(file.c_str());
+    DeleteFileW(local.c_str());
+    g_publishedFile.clear();
+    g_skinSetting = L"neon";
+    g_store[kSkinKey] = Pick(L"orc", L"neon");
+    OfficeAtStart();
+    Check(!Exists(file), "no file at start: nothing is created");
+    WritePrivateProfileStringW(L"Choices", L"Skin", L"ink", file.c_str());
+    notified = g_officeNotified;
+    PublishToNewFile(OfficeFile());
+    Check(IniString(file, L"Outlook", L"Present") == L"1", "a file that appears later gets [Outlook]");
+    Check(IniString(file, L"Outlook", L"Skin") == L"orc", "and Outlook's skin");
+    Check(g_officeNotified == notified + 1, "and Office is told");
+    PublishToNewFile(OfficeFile());
+    Check(g_officeNotified == notified + 1, "the same file is not announced twice");
+    PublishToNewFile(L"");
+    Check(g_officeNotified == notified + 1, "no file: nothing to announce");
+
+    // A setting changed while Outlook was closed, with no saved pick: the last seen setting says so.
+    WritePrivateProfileStringW(L"Choices", L"SyncOutlook", L"1", file.c_str());
+    g_store.erase(kSkinKey);
+    g_skinSetting = L"neon";
+    g_testLastSetting.clear();
+    OfficeAtStart();
+    Check(g_testLastSetting == L"neon", "the first start records the baseline");
+    Check(IniString(file, L"Choices", L"Skin") == L"ink", "no setting seen before: nothing goes to Office");
+    OfficeAtStart();
+    Check(IniString(file, L"Choices", L"Skin") == L"ink", "an unchanged setting leaves Office's pick");
+    g_skinSetting = L"orc";
+    OfficeAtStart();
+    Check(IniString(file, L"Choices", L"Skin") == L"orc", "a setting changed while closed, no pick, goes to Office");
+    Check(StoredSkin() == Pick(L"orc", L"orc"), "and is stored as the pick under the new setting");
+    Check(g_testLastSetting == L"orc", "and becomes the last seen setting");
+    // A pick saved under the current setting does not hide a changed one.
+    g_store[kSkinKey] = Pick(L"ink", L"neon");
+    g_skinSetting = L"neon";
+    OfficeAtStart();
+    Check(IniString(file, L"Choices", L"Skin") == L"neon", "a setting changed back is a pick too, past an older saved pick");
 
     DeleteFileW(file.c_str());
     DeleteFileW(g_officeFiles[1].c_str());

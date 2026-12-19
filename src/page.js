@@ -252,6 +252,10 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
         // them with this state (its generation check tears this one down) and asks again
         // itself. Settings that a new copy failed to start on are not tried twice. An open
         // rename box or menu is left alone: a later answer carries the same settings.
+        // The sync dialog names Outlook's skin; settings that change that skin close it
+        // with nothing applied, and the new settings take over below. Settings that leave
+        // the skin alone wait until the dialog is closed, as a rename box or menu does.
+        if (config && syncDialog && syncNamed && skinUnder(config.skin) !== syncNamed.mine) closeSyncDialog();
         if (config && !document.querySelector('.olkt-rename, .olkt-menu, .olkt-syncback')) {
           const changed = configText(config);
           if (changed !== CONFIG_TEXT && changed !== failedConfig) {
@@ -4209,6 +4213,13 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
 
   // The skin in use: the one picked on the Skins tab, unless the "skin" setting has changed since
   // that pick (then the setting's). '' is Outlook's own colors.
+  // The skin that would be in use under a given "skin" setting, without touching the saved pick.
+  function skinUnder(setting) {
+    let saved = null;
+    try { saved = JSON.parse(store.getItem(SKIN_KEY) || 'null'); } catch {}
+    if (saved && typeof saved === 'object' && saved.setting === setting && (saved.id === '' || skinById(saved.id))) return saved.id;
+    return skinById(setting) ? setting : '';
+  }
   function chosenSkin() {
     let saved = null;
     try { saved = JSON.parse(store.getItem(SKIN_KEY) || 'null'); } catch {}

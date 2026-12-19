@@ -562,6 +562,10 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
         // them with this state (its generation check tears this one down) and asks again
         // itself. Settings that a new copy failed to start on are not tried twice. An open
         // rename box or menu is left alone: a later answer carries the same settings.
+        // The sync dialog names Outlook's skin; settings that change that skin close it
+        // with nothing applied, and the new settings take over below. Settings that leave
+        // the skin alone wait until the dialog is closed, as a rename box or menu does.
+        if (config && syncDialog && syncNamed && skinUnder(config.skin) !== syncNamed.mine) closeSyncDialog();
         if (config && !document.querySelector('.olkt-rename, .olkt-menu, .olkt-syncback')) {
           const changed = configText(config);
           if (changed !== CONFIG_TEXT && changed !== failedConfig) {
@@ -4519,6 +4523,13 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
 
   // The skin in use: the one picked on the Skins tab, unless the "skin" setting has changed since
   // that pick (then the setting's). '' is Outlook's own colors.
+  // The skin that would be in use under a given "skin" setting, without touching the saved pick.
+  function skinUnder(setting) {
+    let saved = null;
+    try { saved = JSON.parse(store.getItem(SKIN_KEY) || 'null'); } catch {}
+    if (saved && typeof saved === 'object' && saved.setting === setting && (saved.id === '' || skinById(saved.id))) return saved.id;
+    return skinById(setting) ? setting : '';
+  }
   function chosenSkin() {
     let saved = null;
     try { saved = JSON.parse(store.getItem(SKIN_KEY) || 'null'); } catch {}
@@ -5462,13 +5473,32 @@ bool FileExists(const std::wstring& file) {
     return FileTime(file, time);
 }
 
-// The choices file in use, or empty when there is none. Office writes targets.ini beside
-// its choices file and Outlook never does, so the folder with the newer targets.ini is the
-// live one (Outlook's own writes to a stale file bump that file's time, which says nothing).
-// Only when neither folder has a targets.ini is the choices file written last used.
+// [Office] Started in a choices file: the decimal 64-bit FILETIME Skins for Office wrote at
+// its last start, read whole (digits only, no overflow), else 0.
+unsigned long long OfficeStarted(const std::wstring& file) {
+    wchar_t buffer[64] = {};
+    GetPrivateProfileStringW(L"Office", L"Started", L"", buffer, 64, file.c_str());
+    std::wstring_view text(buffer);
+    if (text.empty() || text.size() > 20) return 0;
+    unsigned long long value = 0;
+    for (wchar_t c : text) {
+        if (c < L'0' || c > L'9') return 0;
+        unsigned digit = c - L'0';
+        if (value > (~0ULL - digit) / 10) return 0;
+        value = value * 10 + digit;
+    }
+    return value;
+}
+
+// The choices file in use, or empty when there is none. The folder whose file has the larger
+// [Office] Started is the Office build running now (Skins for Office writes it at every start).
+// Without a valid Started in either: the folder with the newer targets.ini (Office writes it
+// beside its choices file and Outlook never does, but it is only rewritten on a cache miss, so
+// it is the weaker sign); only when neither folder has a targets.ini, the choices file written last.
 std::wstring OfficeFile() {
-    std::wstring best, bestTarget;
+    std::wstring best, bestTarget, bestStarted;
     FILETIME bestTime = {}, bestTargetTime = {};
+    unsigned long long startedMax = 0;
     for (const std::wstring& file : g_officeFiles) {
         size_t slash = file.find_last_of(L'\\');
         FILETIME time, targetTime;
@@ -5481,7 +5511,13 @@ std::wstring OfficeFile() {
             best = file;
             bestTime = time;
         }
+        unsigned long long started = OfficeStarted(file);
+        if (started > startedMax) {
+            startedMax = started;
+            bestStarted = file;
+        }
     }
+    if (!bestStarted.empty()) return bestStarted;
     if (!bestTarget.empty()) return FileExists(bestTarget) ? bestTarget : std::wstring();
     return best;
 }
@@ -5568,10 +5604,18 @@ std::wstring CurrentOutlookSkin() {
     return OutlookSkin(pick, setting);
 }
 
+// The file [Outlook] was last written to, so a file that shows up later (Office started after
+// Outlook, or a different build) gets the section too.
+SRWLOCK g_publishedLock = SRWLOCK_INIT;
+std::wstring g_publishedFile;
+
 void WriteOutlookSection(const std::wstring& file) {
     if (!FileExists(file)) return;  // never recreate a file Office removed
     IniWrite(file, L"Outlook", L"Present", L"1");
     IniWrite(file, L"Outlook", L"Skin", CurrentOutlookSkin());
+    AcquireSRWLockExclusive(&g_publishedLock);
+    g_publishedFile = file;
+    ReleaseSRWLockExclusive(&g_publishedLock);
 }
 
 #ifdef OLKT_SYNC_TEST
@@ -5588,6 +5632,17 @@ void NotifyOffice() {
         PostMessageW(window, kOfficeReread, 0, 0);
     }
 #endif
+}
+
+// On each ask: a file that [Outlook] has not been written to yet gets it, and Office is told.
+void PublishToNewFile(const std::wstring& file) {
+    if (file.empty()) return;
+    AcquireSRWLockShared(&g_publishedLock);
+    bool same = file == g_publishedFile;
+    ReleaseSRWLockShared(&g_publishedLock);
+    if (same) return;
+    WriteOutlookSection(file);
+    NotifyOffice();
 }
 
 // Outlook's skin becomes Office's shared pick: Skin, and with Auto light and dark on, the
@@ -5641,24 +5696,56 @@ void SetOfficeSync(std::wstring_view value) {
     NotifyOffice();  // Office's Skins tab shows the switch too
 }
 
-// At mod start: tells Office that Outlook is here and what it shows, and has open Office
-// windows read the file again. A "skin" setting changed while Outlook was closed counts as
-// a new pick (as in Wh_ModSettingsChanged) and goes to Office when sync is on, rather than
-// being replaced by Office's skin on the first ask.
+// The "skin" setting as last seen, in Windhawk's own storage and not in kStoreKeys, so the page
+// never sees it. It tells a setting changed while Outlook was closed even when no pick was saved.
+constexpr PCWSTR kLastSettingKey = L"olkt-last-skin-setting";
+
+#ifdef OLKT_SYNC_TEST
+std::wstring g_testLastSetting;  // the test has no Windhawk storage
+#endif
+
+bool LoadLastSetting(std::wstring& out) {
+#ifdef OLKT_SYNC_TEST
+    out = g_testLastSetting;
+    return !out.empty();
+#else
+    wchar_t buffer[256] = {};
+    if (!Wh_GetStringValue(kLastSettingKey, buffer, 256) || !buffer[0]) return false;
+    out = buffer;
+    return true;
+#endif
+}
+
+void SaveLastSetting(const std::wstring& setting) {
+#ifdef OLKT_SYNC_TEST
+    g_testLastSetting = setting;
+#else
+    if (!setting.empty()) Wh_SetStringValue(kLastSettingKey, setting.c_str());
+#endif
+}
+
+// At mod start. A "skin" setting changed while Outlook was closed counts as a new pick (as in
+// Wh_ModSettingsChanged), found two ways: the saved tab pick was made under another setting, or
+// the setting differs from the one last seen (which also covers no saved pick). Either way the
+// setting's skin becomes the pick, goes to Office when sync is on, and is not replaced by Office's
+// skin on the first ask. With no setting seen before, only the baseline is recorded. Then
+// Office is told that Outlook is here and what it shows.
 void OfficeAtStart() {
-    std::wstring file = OfficeFile();
-    if (file.empty()) return;
-    std::wstring pick, pickedUnder;
+    std::wstring pick, pickedUnder, last;
     AcquireSRWLockShared(&g_storeLock);
     auto it = g_store.find(kSkinKey);
     if (it != g_store.end()) pick = it->second;
     ReleaseSRWLockShared(&g_storeLock);
     std::wstring setting = SkinSetting();
-    bool stale = PickField(pick, L"setting", pickedUnder) && pickedUnder != setting;
+    bool stale = (PickField(pick, L"setting", pickedUnder) && pickedUnder != setting) ||
+                 (LoadLastSetting(last) && last != setting);
+    SaveLastSetting(setting);
     if (stale) {
-        std::wstring id = CurrentOutlookSkin();
+        std::wstring id = KnownSkin(setting) ? setting : std::wstring();
         PutValue(kSkinKey, L"{\"id\":" + JsonString(id.c_str()) + L",\"setting\":" + JsonString(setting.c_str()) + L"}");
     }
+    std::wstring file = OfficeFile();
+    if (file.empty()) return;
     WriteOutlookSection(file);
     if (stale && IniFlag(file, L"Choices", L"SyncOutlook")) GiveSkinToOffice(file);
     NotifyOffice();
@@ -5716,6 +5803,7 @@ void HandleMessage(IUnknown* sender, PCWSTR text) {
         return;
     }
     std::wstring officeFile = OfficeFile();  // once, so the sync and the answer use the same file
+    PublishToNewFile(officeFile);
     SyncBeforeAnswer(officeFile);
     std::wstring answer = L"olkt-state\n" + StateJson(CurrentConfig(), OfficeJson(officeFile));
     using Post_t = HRESULT(STDMETHODCALLTYPE*)(IUnknown*, LPCWSTR);
@@ -6219,7 +6307,10 @@ void Wh_ModSettingsChanged() {
     std::wstring skin = SkinSetting();
     BuildScript();
     // A new Skin setting replaces the tab's pick, so it counts as a pick for Office too.
-    if (SkinSetting() != skin) SkinChanged();
+    if (SkinSetting() != skin) {
+        SaveLastSetting(SkinSetting());
+        SkinChanged();
+    }
 }
 
 // Runs after Windhawk has removed the hooks, so no new handlers appear. Waits up to

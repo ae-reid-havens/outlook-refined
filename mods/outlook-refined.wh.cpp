@@ -4671,7 +4671,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       `.olkt-skinbar::-webkit-scrollbar-thumb{background-color:transparent;border:2px solid transparent;border-radius:4px;background-clip:padding-box}`,
       `.olkt-skinbar:hover::-webkit-scrollbar-thumb{background-color:var(--colorNeutralStroke1,#666)}`,
       `.olkt-skinbar::-webkit-scrollbar-thumb:hover{background-color:var(--colorNeutralStroke1Hover,#888)}`,
-      `.olkt-skingroup{display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:0 10px;border-right:1px solid var(--colorNeutralStroke2,#3a3a3a)}`,
+      `.olkt-skingroup{display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:0 6px;border-right:1px solid var(--colorNeutralStroke2,#3a3a3a)}`,
       `.olkt-skingroup:last-child{border-right:0}`,
       `.olkt-skinrow{display:flex;gap:5px;align-items:center;flex:1}`,
       `.olkt-skinlabel{font-size:var(--fontSizeBase100,10px);color:var(--colorNeutralForeground3,#adadad);padding-bottom:1px}`,

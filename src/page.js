@@ -4219,10 +4219,17 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     const dir = light ? -1 : 1, k = light ? 1 : 0.75;
     const out = ramp.slice();
     let prev = hls[0][1];
+    const maxChroma = Math.max(...hls.slice(0, 5).map(([, hl, hs]) => hs * (1 - Math.abs(2 * hl - 1))));
     for (let i = 1; i <= 4; i++) {
       const floor = k * (SKIN_SRC[i] - SKIN_SRC[i - 1]) / 255;
       const l = Math.min(1, Math.max(0, dir > 0 ? Math.max(hls[i][1], prev + floor) : Math.min(hls[i][1], prev - floor)));
-      if (l !== hls[i][1]) out[i] = flipColor(ramp[i], (_, sat) => [l, sat]);
+      // A moved step keeps its saturation, but is no more colorful (chroma) than the skin's most
+      // colorful surface step: a tinted near-white or near-black has saturation near 1, which at
+      // a middle lightness would become a strong color the skin never had (Graph Paper's olive).
+      if (l !== hls[i][1]) out[i] = flipColor(ramp[i], (_, sat) => {
+        const room = 1 - Math.abs(2 * l - 1);
+        return [l, room > 0 ? Math.min(sat, maxChroma / room) : 0];
+      });
       prev = l;
     }
     return out;

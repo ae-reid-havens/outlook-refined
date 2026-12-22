@@ -4744,7 +4744,10 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   function syncButton() {
     const b = el('button', 'olkt-syncbtn');
     b.type = 'button';
-    b.title = 'Use the same skin in Outlook and in Word, Excel and PowerPoint';
+    // Icon only, as Outlook's ribbon draws a small button: with its words the Sync group made
+    // the strip 95px wider than a 1516px window. The name lives in the label and tooltip.
+    b.title = 'Sync with Office: use the same skin in Outlook and in Word, Excel and PowerPoint';
+    b.setAttribute('aria-label', 'Sync with Office');
     b.setAttribute('aria-pressed', String(office.sync));
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 16 16');
@@ -4753,7 +4756,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     // Two arrows chasing each other, the agenda's repeating-event loop.
     p.setAttribute('d', 'M4 6.5a4 4 0 0 1 6.9-2.2M12 9.5a4 4 0 0 1-6.9 2.2M10.4 4.3h2.2V2.1M5.6 11.7H3.4v2.2');
     svg.appendChild(p);
-    b.append(svg, el('span', null, 'Sync with Office'));
+    b.append(svg);
     b.addEventListener('click', () => {
       if (office.sync) { setOfficeSync('off'); return; }
       const mine = chosenSkin(), theirs = skinById(office.skin) ? office.skin : '';
@@ -4863,7 +4866,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
       `.olkt-skinnone{background:linear-gradient(135deg,var(--colorNeutralBackground1,#292929) 50%,var(--colorNeutralBackground3,#141414) 50%)}`,
       `.olkt-skinnone::after{content:'';position:absolute;left:50%;top:-6px;bottom:-6px;width:2px;background:var(--colorPaletteRedForeground1,#e37d80);transform:rotate(45deg)}`,
       // Sync with Office, pressed as Outlook's ribbon shows a toggle that is on.
-      `.olkt-syncbtn{display:flex;align-items:center;gap:6px;height:32px;padding:0 8px;box-sizing:border-box;border:1px solid transparent;border-radius:var(--borderRadiusMedium,4px);background:transparent;color:var(--colorNeutralForeground1,#e6e6e6);font:inherit;font-size:var(--fontSizeBase300,14px);white-space:nowrap;cursor:pointer}`,
+      `.olkt-syncbtn{display:flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;box-sizing:border-box;border:1px solid transparent;border-radius:var(--borderRadiusMedium,4px);background:transparent;color:var(--colorNeutralForeground1,#e6e6e6);cursor:pointer}`,
       `.olkt-syncbtn:hover{background:var(--colorSubtleBackgroundHover,rgba(128,128,128,.15))}`,
       `.olkt-syncbtn[aria-pressed="true"]{background:var(--colorBrandBackground2,rgba(71,158,245,.15));border-color:var(--colorBrandStroke2,#479ef5)}`,
       `.olkt-syncbtn[aria-pressed="true"]:hover{background:var(--colorBrandBackground2Hover,rgba(71,158,245,.22))}`,

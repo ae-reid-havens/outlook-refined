@@ -2,7 +2,7 @@
 // @id              outlook-refined
 // @name            Outlook Refined
 // @description     Restyles new Outlook: 18 skins, favorites groups, per-account compose buttons, folder colors, a resizable pane, a month-grid agenda, Other under Focused, a tidier calendar and reading pane, snooze choices, in-place From switching, print layout
-// @version         0.12.2
+// @version         0.12.3
 // @author          Analytic Endeavors
 // @homepage        https://analyticendeavors.com/
 // @github          https://github.com/ae-reid-havens

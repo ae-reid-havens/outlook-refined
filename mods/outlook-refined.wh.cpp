@@ -2,7 +2,7 @@
 // @id              outlook-refined
 // @name            Outlook Refined
 // @description     Restyles new Outlook: 18 skins, favorites groups, per-account compose buttons, folder colors, a resizable pane, a month-grid agenda, Other under Focused, a tidier calendar and reading pane, snooze choices, in-place From switching, print layout
-// @version         0.12.2
+// @version         0.12.3
 // @author          Analytic Endeavors
 // @homepage        https://analyticendeavors.com/
 // @github          https://github.com/ae-reid-havens
@@ -4374,9 +4374,30 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
     const [ah, al, as] = rgbToHls(((ac >> 16) & 255) / 255, ((ac >> 8) & 255) / 255, (ac & 255) / 255);
     const skinLight = skin.light != null ? skin.light : skinIsLight(skin);
     if (srcLight !== skinLight) { l = 1 - l; if (srcLight && l > al) l = al + (l - al) * 0.3; }
-    const [rr, gg, bb] = hlsToRgb(ah, l, Math.min(1, s, as));
-    return (pyRound(rr * 255) << 16) | (pyRound(gg * 255) << 8) | pyRound(bb * 255);
+    const sat = Math.min(1, s, as);
+    const pack = ([rr, gg, bb]) => (pyRound(rr * 255) << 16) | (pyRound(gg * 255) << 8) | pyRound(bb * 255);
+    let out = pack(hlsToRgb(ah, l, sat));
+    // The same lightness in another hue is not the same contrast (green, yellow and cyan come
+    // out far brighter than Outlook's blue), so the color is moved away from the skin's surface
+    // until it reads as well as Outlook's own did there, or at 4.5:1. In dark mode only the
+    // light (text and icon) blues move: the darker ones are fills that carry white text.
+    if (srcLight || l >= 0.5) {
+      const rgb = (r << 16) | (g << 8) | b;
+      const bg = skin.ramp[srcLight ? 0 : 2];
+      const want = Math.min(4.5, contrastOf(rgb, srcLight ? 0xffffff : 0x292929));
+      while (contrastOf(out, bg) < want && (srcLight ? l > 0.02 : l < 0.98)) {
+        l += srcLight ? -0.02 : 0.02;
+        out = pack(hlsToRgb(ah, l, sat));
+      }
+    }
+    return out;
   }
+  // WCAG contrast ratio of two 0xRRGGBB colors.
+  const relLum = c => [16, 8, 0].reduce((sum, sh, i) => {
+    const v = ((c >> sh) & 255) / 255;
+    return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  const contrastOf = (a, b) => { const x = relLum(a), y = relLum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
   // A CSS color value through the skin, or null to keep it. See-through grays are tints over
   // whatever is under them, which already follows the skin, so they stay.
   function skinValue(v, skin, srcLight) {

@@ -4029,7 +4029,7 @@ const runPage = (OLKT_CONFIG, carried, owedAnswers) => {
   const SKIN_SRC = [0x00, 0x14, 0x29, 0x3d, 0x5c, 0x8f, 0xd6, 0xff];
   // id, name, family (0 Everyday, 1 Vintage, 2 Fun), ramp (black to white), accent, and
   // optionally the other version's ramp and accent, used in place of the flip below.
-  // From kSkins in office-skins.wh.cpp; keep the two in step.
+  // From kSkins in office-skins.wh.cpp; keep the two in step, and kSkinIds in mod.cpp too.
   const SKINS = [
     ['ae', 'Analytic Endeavors', 0, [0x0a1628, 0x0d121a, 0x1a222e, 0x2a3a5a, 0x3d4f73, 0x8d8d9e, 0xd6dbe6, 0xffffff], 0x009999],
     ['blue', 'Blue Hills', 0, [0xece9d8, 0xf1efe2, 0xffffff, 0xd6d2c2, 0xaca899, 0x716f64, 0x1f1f1f, 0x000000], 0x316ac5],

@@ -248,6 +248,19 @@ int main() {
     OfficeAtStart();
     Check(IniString(file, L"Choices", L"Skin") == L"neon", "a setting changed back is a pick too, past an older saved pick");
 
+    // Turning the mod off removes [Outlook] from every choices file there is, tells Office, and
+    // creates none.
+    WritePrivateProfileStringW(L"Outlook", L"Present", L"1", file.c_str());
+    WritePrivateProfileStringW(L"Outlook", L"Skin", L"ink", file.c_str());
+    WritePrivateProfileStringW(L"Choices", L"SyncOutlook", L"1", file.c_str());
+    DeleteFileW(g_officeFiles[1].c_str());
+    notified = g_officeNotified;
+    RemoveOutlookSections();
+    Check(!IniFlag(file, L"Outlook", L"Present") && IniString(file, L"Outlook", L"Skin").empty(), "turn-off removes [Outlook]");
+    Check(IniFlag(file, L"Choices", L"SyncOutlook"), "turn-off keeps the shared switch");
+    Check(g_officeNotified == notified + 1, "turn-off tells Office");
+    Check(!Exists(g_officeFiles[1]), "turn-off creates no file");
+
     DeleteFileW(file.c_str());
     DeleteFileW(g_officeFiles[1].c_str());
     DeleteFileW((officeDir + L"\\targets.ini").c_str());
